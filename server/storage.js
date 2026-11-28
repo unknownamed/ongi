@@ -1,27 +1,7 @@
-import { createCipheriv, createDecipheriv, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { createContentStore } from './content-store.js';
-
-export function createSecurity(secret) {
-  const key = purpose => createHmac('sha256', secret).update(purpose).digest();
-  const sign = (purpose, value) => createHmac('sha256', key(purpose)).update(value).digest('base64url');
-  const pack = (purpose, data, ttlSeconds) => {
-    const value = Buffer.from(JSON.stringify({ ...data, expires: Date.now() + ttlSeconds * 1000 })).toString('base64url');
-    return `${value}.${sign(purpose, value)}`;
-  };
-  const unpack = (purpose, token) => {
-    if (typeof token !== 'string' || token.length > 2048 || !/^[\w-]+\.[\w-]{43}$/.test(token)) return null;
-    const [value, signature] = token.split('.');
-    if (!timingSafeEqual(Buffer.from(signature), Buffer.from(sign(purpose, value)))) return null;
-    try {
-      const data = JSON.parse(Buffer.from(value, 'base64url'));
-      return data.expires > Date.now() ? data : null;
-    } catch {
-      return null;
-    }
-  };
-  return { pack, unpack, sign, key };
-}
+import { createRecordCodec } from './security.js';
 
 export function createStore(path, security, catalog, demo) {
   const db = new DatabaseSync(path);
@@ -37,22 +17,7 @@ export function createStore(path, security, catalog, demo) {
     CREATE INDEX IF NOT EXISTS records_owner_created ON records(owner, created_at, id);
   `);
   const content = createContentStore(db, catalog, demo);
-  const encKey = security.key('records-encryption');
-  function seal(id, owner, data) {
-    const iv = randomBytes(12);
-    const cipher = createCipheriv('aes-256-gcm', encKey, iv);
-    cipher.setAAD(Buffer.from(`${id}:${owner}`));
-    const encrypted = Buffer.concat([cipher.update(JSON.stringify(data)), cipher.final()]);
-    return Buffer.concat([iv, cipher.getAuthTag(), encrypted]).toString('base64url');
-  }
-  function reveal(row, owner) {
-    const bytes = Buffer.from(row.payload, 'base64url');
-    const decipher = createDecipheriv('aes-256-gcm', encKey, bytes.subarray(0, 12));
-    decipher.setAAD(Buffer.from(`${row.id}:${owner}`));
-    decipher.setAuthTag(bytes.subarray(12, 28));
-    const decoded = Buffer.concat([decipher.update(bytes.subarray(28)), decipher.final()]);
-    return { id: row.id, createdAt: row.created_at, ...JSON.parse(decoded) };
-  }
+  const { seal, reveal } = createRecordCodec(security);
   const write = db.prepare('INSERT INTO records(id, owner, request_id, fingerprint, created_at, payload) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(owner, request_id) DO NOTHING');
   const byRequest = db.prepare('SELECT * FROM records WHERE owner = ? AND request_id = ?');
   const one = db.prepare('SELECT * FROM records WHERE owner = ? AND id = ? AND deleted = 0');

@@ -31,8 +31,10 @@ API 접두사는 `/api/v1`이다. [PC Figma](https://www.figma.com/design/hvuwIk
 
 ## Vercel에 전달하기 전에
 
+배포용 PostgreSQL 저장소와 공유 대기열 구성이 추가됐다. 환경 설정 및 실제 프리뷰 검증 방법은 [Vercel 인계](vercel.md)를 따른다.
+
 - 이 PR에는 백엔드와 OpenAPI가 있다. 프론트 빌드가 제공되면 같은 출처에서 API를 호출하는지, 익명 세션 쿠키가 유지되는지, 대기·도움·삭제 화면이 실제로 이어지는지 프리뷰에서 통합 검증한다.
-- 현재 API는 단일 Node 서버에 연결된 로컬 SQLite와 프로세스 메모리 Gemini 큐를 사용한다. Vercel Functions의 파일시스템은 임시 쓰기 공간만 제공하므로 기록·카탈로그 영속 저장과 인스턴스 간 대기 작업 조회가 필요할 경우 별도 구성이 필요하다. Vercel 단일 배포는 영속 DB와 공유 작업 저장소 및 실행 방식을 마련해야 한다. 기존 SQLite와 메모리 큐를 그대로 사용할 경우 지속 실행되는 별도 API 서버와 영속 볼륨에 두고 Vercel 프론트가 같은 출처의 API 경로로 프록시하도록 구성할 수 있다. [Vercel Functions 런타임](https://vercel.com/docs/functions/runtimes)
+- 로컬 개발은 SQLite와 메모리 큐를 사용한다. Vercel용 API는 외부 PostgreSQL에 기록·카탈로그와 시연 대기 작업을 저장한다. 실제 배포 환경에 DB URL과 비밀값을 연결하고 초기 카탈로그를 이관해야 한다. [Vercel Functions 런타임](https://vercel.com/docs/functions/runtimes)
 - ZIP은 인계용 소스 묶음으로 사용한다. 공식 배포 절차는 압축을 푼 프로젝트 루트에서 Vercel CLI를 실행하거나 GitHub 저장소를 가져오는 방식이다. API 키와 운영 토큰은 ZIP에서 제외하고 대상 환경에 설정한다. 현재 브랜치에서 Vercel 프리뷰와 실제 50명 동시 접속은 아직 검증하지 않았다. [Vercel CLI 배포](https://vercel.com/docs/cli/deploying-from-cli) · [Vercel 배포 방식](https://vercel.com/docs/deployments)
 
 ## 답변과 행동카드의 다양성 재검증

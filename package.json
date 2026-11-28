@@ -9,6 +9,11 @@
     "dev": "node --env-file-if-exists=.env server/index.js --demo",
     "start": "node --env-file-if-exists=.env server/index.js",
     "test": "node --test",
-    "dev:gemini": "node --env-file-if-exists=.env server/index.js --gemini-demo"
+    "dev:gemini": "node --env-file-if-exists=.env server/index.js --gemini-demo",
+    "db:migrate": "node --env-file-if-exists=.env server/postgres/migrate.js"
+  },
+  "dependencies": {
+    "@vercel/functions": "^3.12.0",
+    "pg": "^8.23.1"
   }
 }

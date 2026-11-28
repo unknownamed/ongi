@@ -18,7 +18,8 @@ export function createGeminiQueue({ generate, concurrency, requestsPerMinute, qu
   function finish(job, state, result) {
     job.state = state;
     job.result = result;
-    job.expiresAt = Date.now() + MINUTE_MS * 5;
+    job.finishedAt = Date.now();
+    job.expiresAt = job.finishedAt + MINUTE_MS * 5;
     job.input = undefined;
     job.onSuccess = undefined;
     job.onWithheld = undefined;

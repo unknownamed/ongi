@@ -66,20 +66,7 @@ export function createRecommendationContent(db, demo) {
         revision, topic: topicId, minutes: maxMinutes, indoors: Number(indoorsOnly),
         easy: Number(easyOnly), rest: Number(restOnly),
       });
-      const shown = new Set(initialExcluded);
-      for (let page = 0; page <= round; page++) {
-        const group = [];
-        const categories = new Set();
-        for (const row of eligible) {
-          if (shown.has(row.id) || categories.has(row.category)) continue;
-          group.push(row);
-          categories.add(row.category);
-          shown.add(row.id);
-          if (group.length === 3) break;
-        }
-        if (group.length < 3) return [];
-        if (page === round) return group.map(row => JSON.parse(row.payload));
-      }
+      return selectCardRound(eligible, initialExcluded, round, row => JSON.parse(row.payload));
     },
     findCard(revision, id) {
       const row = cardById.get(revision, id);
@@ -89,4 +76,21 @@ export function createRecommendationContent(db, demo) {
       return quoteByTopic.get({ revision, topic: topicId }) ?? null;
     },
   };
+}
+
+export function selectCardRound(eligible, initialExcluded, round, decode) {
+  const shown = new Set(initialExcluded);
+  for (let page = 0; page <= round; page++) {
+    const group = [];
+    const categories = new Set();
+    for (const row of eligible) {
+      if (shown.has(row.id) || categories.has(row.category)) continue;
+      group.push(row);
+      categories.add(row.category);
+      shown.add(row.id);
+      if (group.length === 3) break;
+    }
+    if (group.length < 3) return [];
+    if (page === round) return group.map(decode);
+  }
 }

@@ -3,7 +3,7 @@ const KOREA_OFFSET_MS = 9 * 60 * 60 * 1000;
 const date = value => new Date(value).toISOString().slice(0, 10);
 const empty = () => ({ completed: 0, partial: 0, deferred: 0 });
 
-export function summarizeRecords(period, day, loadRecords) {
+export async function summarizeRecords(period, day, loadRecords) {
   const point = new Date(day);
   const year = point.getUTCFullYear();
   const month = point.getUTCMonth();
@@ -19,7 +19,7 @@ export function summarizeRecords(period, day, loadRecords) {
   const [start, end] = ranges[period];
   const startDate = date(start);
   const endDate = date(end);
-  const records = loadRecords(new Date(start - KOREA_OFFSET_MS).toISOString(),
+  const records = await loadRecords(new Date(start - KOREA_OFFSET_MS).toISOString(),
     new Date(end - KOREA_OFFSET_MS).toISOString());
   const totals = empty();
   const groups = new Map();

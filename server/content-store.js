@@ -64,7 +64,7 @@ export function createContentStore(db, seed, demo) {
   const addAudit = db.prepare(`
     INSERT INTO ${auditTable}
     (id, occurred_at, topic_id, mode, catalog_revision, card_ids, max_minutes, indoors_only, easy_only)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING
   `);
   const choose = db.prepare(`
     UPDATE ${auditTable} SET selection = ? WHERE id = ? AND selection IS NULL

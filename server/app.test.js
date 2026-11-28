@@ -371,8 +371,8 @@ test('operators can publish a validated catalog, review history and inspect anon
 });
 
 
-test('record summary uses Seoul midnight and the Monday that begins the requested week', () => {
-  const summary = summarizeRecords('week', '2026-11-29', (start, end) => {
+test('record summary uses Seoul midnight and the Monday that begins the requested week', async () => {
+  const summary = await summarizeRecords('week', '2026-11-29', (start, end) => {
     assert.equal(start, '2026-11-22T15:00:00.000Z');
     assert.equal(end, '2026-11-29T15:00:00.000Z');
     return [
