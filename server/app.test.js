@@ -4,9 +4,11 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import { createOngiServer } from './app.js';
 import { demoCatalog } from './catalog.js';
 import { createGeminiDemo } from './empathy.js';
+import { summarizeRecords } from './record-summary.js';
 
 async function start(t, options = {}) {
   const server = createOngiServer({
@@ -146,31 +148,68 @@ test('records are owner-scoped, encrypted, idempotent and deletable', async t =>
   assert.equal(file.includes(body.reflection), false);
 });
 
-test('Gemini rate limits use a local answer and do not repeat upstream requests during cooldown', async t => {
+async function pollJob(request, response) {
+  const path = response.headers.get('location').slice('/api/v1'.length);
+  for (let i = 0; i < 100; i++) {
+    await delay(10);
+    const result = await request(path);
+    if (result.status !== 202) return result;
+  }
+  assert.fail('queued response did not finish');
+}
+
+test('Gemini cooldown keeps a session-owned job pending and retries for a generated answer', async t => {
   let upstreamCalls = 0;
-  const { request } = await (await start(t, { geminiDemo: async () => {
+  const open = await start(t, { geminiInlineMs: 15, geminiDemo: async () => {
     upstreamCalls++;
-    throw Object.assign(new Error('sensitive upstream body'), { status: 429, retryMs: 2000 });
-  } }))();
-  const demo = await request('/recommendations','POST',{ mode:'demo',synthetic:true,scenarioId:'school-focus' });
-  assert.equal(demo.status, 200);
-  const response = await demo.json();
-  assert.equal(response.empathy.kind, 'template');
-  assert.equal(response.cards.length, 3);
-  assert.doesNotMatch(JSON.stringify(response), /sensitive upstream body/i);
-  await request('/recommendations','POST',{ mode:'demo',synthetic:true,scenarioId:'school-focus' });
+    if (upstreamCalls === 1) throw Object.assign(new Error('sensitive upstream body'), { status: 429, retryMs: 100 });
+    return '학교 얘기가 조금 마음에 남아 있군요.';
+  } });
+  const { request } = await open();
+  const { request: outsider } = await open();
+  const input = { mode: 'demo', synthetic: true, scenarioId: 'school-focus' };
+  const pending = await request('/recommendations', 'POST', input);
+  assert.equal(pending.status, 202);
+  const statusPath = pending.headers.get('location').slice('/api/v1'.length);
+  assert.equal((await pending.json()).retryAfterSeconds, 2);
+  assert.equal((await outsider(statusPath)).status, 404);
   assert.equal(upstreamCalls, 1);
-  const foreign = await request('/recommendations','POST',{mode:'browse'},{origin:'https://elsewhere.example'});
+  const finished = await pollJob(request, pending);
+  assert.equal(finished.status, 200);
+  assert.equal((await finished.json()).empathy.kind, 'generated');
+  assert.equal(upstreamCalls, 2);
+  const foreign = await request('/recommendations', 'POST', { mode: 'browse' }, { origin: 'https://elsewhere.example' });
   assert.equal(foreign.status, 403);
-  const big = await request('/recommendations','POST',{mode:'text',text:'x'.repeat(9300)});
+  const big = await request('/recommendations', 'POST', { mode: 'text', text: 'x'.repeat(9300) });
   assert.equal(big.status, 413);
+});
+
+test('minute quota, queue capacity, cancellation and expiry are explicit', async t => {
+  let calls = 0;
+  const { request } = await (await start(t, {
+    geminiInlineMs: 10, geminiDeadlineMs: 100, geminiQueueSize: 1, geminiRequestsPerMinute: 1,
+    geminiDemo: async () => { calls++; return '학교 일이 마음에 남아 있군요.'; },
+  }))();
+  const input = { mode: 'demo', synthetic: true, scenarioId: 'school-focus' };
+  assert.equal((await request('/recommendations', 'POST', input)).status, 200);
+  const pending = await request('/recommendations', 'POST', input);
+  assert.equal(pending.status, 202);
+  assert.equal((await request('/recommendations', 'POST', input)).status, 429);
+  const path = pending.headers.get('location').slice('/api/v1'.length);
+  assert.equal((await request(path, 'DELETE')).status, 204);
+  assert.equal((await request(path)).status, 404);
+  const expires = await request('/recommendations', 'POST', input);
+  const expired = await pollJob(request, expires);
+  assert.equal(expired.status, 503);
+  assert.equal((await expired.json()).error.code, 'GEMINI_UNAVAILABLE');
+  assert.equal(calls, 1);
 });
 
 test('50 simultaneous independent sessions can recommend, save and read records under a bounded Gemini load', async t => {
   let active = 0;
   let peak = 0;
   let calls = 0;
-  const open = await start(t, { geminiConcurrency: 3, geminiRequestsPerMinute: 4,
+  const open = await start(t, { geminiConcurrency: 3, geminiRequestsPerMinute: 50, geminiInlineMs: 30,
     geminiDemo: async () => {
       calls++;
       active++;
@@ -183,9 +222,11 @@ test('50 simultaneous independent sessions can recommend, save and read records 
   const clients = await Promise.all(Array.from({ length: 50 }, () => open()));
   assert.equal(new Set(clients.map(client => client.cookie)).size, 50);
   await Promise.all(clients.map(async ({ request }) => {
-    const response = await request('/recommendations', 'POST', { mode:'demo', synthetic:true, scenarioId:'school-focus' });
+    const first = await request('/recommendations', 'POST', { mode:'demo', synthetic:true, scenarioId:'school-focus' });
+    const response = first.status === 202 ? await pollJob(request, first) : first;
     assert.equal(response.status, 200);
     const result = await response.json();
+    assert.equal(result.empathy.kind, 'generated');
     assert.equal(result.cards.length, 3);
     const write = await request('/records', 'POST', {
       requestId:'013c49e6-d22e-4796-b141-c72cfa0a835a', cardId:result.cards[0].id,
@@ -196,24 +237,24 @@ test('50 simultaneous independent sessions can recommend, save and read records 
     const listing = await request('/records');
     assert.deepEqual((await listing.json()).items.map(item => item.id), [record.id]);
   }));
-  for (let i = 0; i < 5; i++) {
-    const response = await clients[0].request('/recommendations', 'POST', { mode:'demo', synthetic:true, scenarioId:'school-focus' });
-    assert.equal(response.status, 200);
-  }
-  assert.equal(calls, 4);
+  assert.equal(calls, 50);
   assert.ok(peak <= 3);
 });
 
+const testReview = { status: 'approved', reviewedBy: '테스트 검토자', reviewedOn: '2026-11-29' };
+const testSource = { review: testReview, sourceLabel: '테스트 출처', sourceUrl: 'https://example.test/source', usageTerms: '테스트용' };
+const serviceCatalog = {
+  ...demoCatalog,
+  help: { ...demoCatalog.help, review: testReview },
+  cards: demoCatalog.cards.map((card, index) => ({ ...card, ...testSource, approved: index < 3 })),
+  quotes: [
+    { approved: false, text: '미승인 문구' },
+    { approved: true, text: '가상 테스트 인용문', ...testSource },
+  ],
+};
+
 test('service mode uses only approved content and has no Gemini demo route', async t => {
-  const catalog = {
-    ...demoCatalog,
-    cards: demoCatalog.cards.map((card, index) => ({ ...card, approved: index < 3 })),
-    quotes: [
-      { approved: false, text: '미승인 문구' },
-      { approved: true, text: '가상 테스트 인용문', sourceLabel: '테스트 출처', sourceUrl: 'https://example.test/quote' },
-    ],
-  };
-  const { request, bootstrap } = await (await start(t, { demo: false, catalog }))();
+  const { request, bootstrap } = await (await start(t, { demo: false, catalog: serviceCatalog }))();
   const settings = await bootstrap.json();
   assert.equal(settings.demo, null);
   assert.match(bootstrap.headers.get('set-cookie'), /^__Host-ongi_session=.*; Secure$/);
@@ -222,4 +263,101 @@ test('service mode uses only approved content and has no Gemini demo route', asy
   assert.equal(normal.quote.sourceLabel, '테스트 출처');
   assert.equal((await request('/cards/water')).status, 404);
   assert.equal((await request('/recommendations', 'POST', { mode:'demo', synthetic:true, scenarioId:'school-focus' })).status, 404);
+});
+
+
+test('operators can publish a validated catalog, review history and inspect anonymous selections', async t => {
+  const token = 'test-admin-token-not-for-production-0123456789012345';
+  const { request } = await (await start(t, { demo: false, catalog: serviceCatalog, adminToken: token }))();
+  const auth = { authorization: 'Bearer ' + token };
+  const route = '/admin/catalog';
+  assert.equal((await request(route)).status, 401);
+  assert.equal((await request(route, 'GET', undefined, auth)).status, 200);
+  const catalog = structuredClone(serviceCatalog);
+  catalog.help.title = '수정된 도움 안내';
+  catalog.help.links = [{ label: '테스트 안내', url: 'https://example.test/help' }];
+  catalog.cards[0].title = '이전 카드의 수정된 제목';
+  const prior = await (await request('/recommendations', 'POST', { mode: 'text', text: '시험 때문에 걱정이에요.' })).json();
+  const note = '도움 안내와 카드 문구 검토';
+  const change = { baseRevision: 1, publish: false, note, catalog };
+  assert.equal((await request(route, 'PUT', change, auth)).status, 201);
+  assert.notEqual((await (await request('/help')).json()).title, catalog.help.title);
+  assert.equal((await request(route, 'PUT', { ...change, publish: true }, auth)).status, 409);
+  const invalid = structuredClone(catalog);
+  invalid.help.review = { status: 'draft' };
+  assert.equal((await request(route, 'PUT', { ...change, baseRevision: 2, publish: true, catalog: invalid }, auth)).status, 400);
+  const edits = await Promise.all(Array.from({ length: 2 }, () =>
+    request(route, 'PUT', { ...change, baseRevision: 2, publish: true }, auth)));
+  assert.deepEqual(edits.map(result => result.status).sort(), [201, 409]);
+  const publicHelp = await (await request('/help')).json();
+  assert.equal(publicHelp.title, catalog.help.title);
+  assert.deepEqual(publicHelp.links, catalog.help.links);
+  assert.equal(publicHelp.review, undefined);
+  const reviews = await (await request(route + '/revisions', 'GET', undefined, auth)).json();
+  assert.deepEqual(reviews.items.map(item => item.published), [true, false, true]);
+  const first = await (await request(route + '/revisions/1', 'GET', undefined, auth)).json();
+  assert.notEqual(first.catalog.help.title, catalog.help.title);
+  const selection = { cardId: prior.cards[0].id, recommendationToken: prior.recommendationToken };
+  assert.equal((await request('/selections', 'POST', selection)).status, 204);
+  const record = await request('/records', 'POST', { ...selection, outcome: 'partial',
+    requestId: '113c49e6-d22e-4796-b141-c72cfa0a835a' });
+  assert.equal((await record.json()).cardTitle, prior.cards[0].title);
+  const audit = await (await request('/admin/recommendation-audit', 'GET', undefined, auth)).json();
+  assert.equal(audit.items[0].catalogRevision, 1);
+  assert.equal(audit.items[0].selectedCardId, selection.cardId);
+  assert.doesNotMatch(JSON.stringify(audit), /시험 때문에|owner|session|recommendationToken/);
+  const summary = await (await request('/records/summary?period=quarter')).json();
+  assert.equal(summary.timeZone, 'Asia/Seoul');
+  assert.equal(summary.totals.partial, 1);
+  assert.equal(summary.buckets.length, 1);
+  assert.equal((await request('/records/summary?date=2026-02-30')).status, 400);
+});
+
+
+test('record summary uses Seoul midnight and the Monday that begins the requested week', () => {
+  const summary = summarizeRecords('week', '2026-11-29', (start, end) => {
+    assert.equal(start, '2026-11-22T15:00:00.000Z');
+    assert.equal(end, '2026-11-29T15:00:00.000Z');
+    return [
+      { createdAt: '2026-11-22T15:00:00.000Z', outcome: 'completed' },
+      { createdAt: '2026-11-29T14:59:59.999Z', outcome: 'deferred' },
+    ];
+  });
+  assert.equal(summary.startDate, '2026-11-23');
+  assert.equal(summary.endDateExclusive, '2026-11-30');
+  assert.deepEqual(summary.totals, { completed: 1, partial: 0, deferred: 1 });
+  assert.deepEqual(summary.buckets.map(item => item.bucket), ['2026-11-23','2026-11-29']);
+});
+
+test('an already-published catalog survives restart and demo content cannot replace it', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'ongi-catalog-'));
+  const database = join(dir, 'ongi.sqlite');
+  const token = 'test-admin-token-not-for-production-0123456789012345';
+  const options = { secret: 'test-secret-more-than-thirty-two-bytes', database, catalog: serviceCatalog, adminToken: token };
+  let server;
+  async function stop() {
+    if (server?.listening) await new Promise(resolve => server.close(resolve));
+  }
+  async function boot(settings) {
+    server = createOngiServer(settings);
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    return (path, init) => fetch(`http://127.0.0.1:${server.address().port}/api/v1` + path, init);
+  }
+  t.after(async () => { await stop(); rmSync(dir, { recursive: true, force: true }); });
+  const first = await boot(options);
+  const catalog = structuredClone(serviceCatalog);
+  catalog.help.title = '새로 검토된 도움말 테스트';
+  const written = await first('/admin/catalog', {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json', authorization: 'Bearer ' + token },
+    body: JSON.stringify({ baseRevision: 1, publish: true, note: '테스트 수정 사유', catalog }),
+  });
+  assert.equal(written.status, 201);
+  await stop();
+  const demo = await boot({ ...options, catalog: demoCatalog, demo: true });
+  assert.notEqual((await (await demo('/help')).json()).title, catalog.help.title);
+  await stop();
+  const reopened = await boot(options);
+  assert.equal((await (await reopened('/help')).json()).title, catalog.help.title);
 });

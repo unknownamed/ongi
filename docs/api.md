@@ -11,14 +11,16 @@ PC Figma의 홈, 고민 입력, 주제 선택, 공감과 한 문장, 행동카�
 | 가상 사례로 Gemini 체험 | 같은 요청 | 시연 모드에서만 `mode: "demo"`, `synthetic: true`와 `scenarioId` 또는 `syntheticText` 하나를 보낸다. |
 | 다른 카드 보기 | 같은 요청 | `mode: "reroll"`과 직전 `recommendationToken`을 보낸다. 직전 세트의 카드는 제외된다. |
 | 행동카드 상세 | `GET /api/v1/cards/{cardId}` | 방법, 시간, 장소, 대안, 중단 안내를 보여준다. 시작과 중단은 화면 상태로 처리한다. |
+| 카드 선택 | `POST /api/v1/selections` | 선택한 카드 ID와 추천 토큰을 보낸다. 익명 추천 검토 기록만 갱신한다. |
 | 선택 기록 | `POST /api/v1/records` | 사용자가 기록하기를 눌렀을 때만 보낸다. |
 | 내 기록 | `GET /api/v1/records` | 최신순으로 표시한다. `items: []`이면 빈 화면을 표시한다. |
 | 기록 상세·삭제 | `GET /api/v1/records/{recordId}`, `DELETE /api/v1/records/{recordId}` | 삭제를 확인한 뒤 요청한다. |
+| 기록 요약 | `GET /api/v1/records/summary?period=week` | 같은 세션의 저장 기록을 한국 시간 기준으로 요약한다. |
 | 도움 안내 | `GET /api/v1/help` | 상단 도움 버튼과 `support` 결과에서 동일한 도움 페이지로 연결한다. |
 
 ## 추천 상태
 
-추천은 동기 JSON 요청이다. POST의 응답을 기다리는 동안 프론트에서 대기 상태를 유지한다. HTTP 200의 `state`로 화면을 결정한다.
+일반 추천은 동기 JSON 요청이다. POST 응답을 기다리는 동안 대기 상태를 표시하고, HTTP 200의 `state`로 화면을 결정한다. Gemini 시연에서는 HTTP 202를 받을 수 있다.
 
 - `ready`에는 유형이 다른 카드 세 장과 `recommendationToken`이 있다. `empathy` 또는 `quote`가 `null`이면 해당 영역을 감춘다. `quote`가 있는 경우 `sourceLabel`과 `sourceUrl`을 함께 표시한다.
 - `no_cards`는 유형이 다른 적합한 카드 세 장을 구성할 수 없는 상태다. 반환된 안내와 함께 주제 변경 또는 종료를 표시한다.
@@ -43,7 +45,9 @@ PC Figma의 홈, 고민 입력, 주제 선택, 공감과 한 문장, 행동카�
 }
 ```
 
-`outcome`은 `completed`, `partial`, `deferred` 중 하나다. 회고를 함께 보내면 회고도 저장되므로 저장 안내에 표시한다. 회고를 생략하면 결과만 기록한다. 같은 저장을 재시도할 때는 같은 `requestId`를 재사용한다. 기존 요청 ID에 다른 값을 보내면 `409`가 반환된다. 추천 토큰은 2시간 동안 유효하며 현재 익명 세션에 묶인다. 기록은 현재 브라우저의 세션 쿠키로 조회되고 여러 기기에서 공유되지 않는다.
+`outcome`은 `completed`, `partial`, `deferred` 중 하나다. 회고를 함께 보내면 회고도 저장되므로 저장 안내에 표시한다. 회고를 생략하면 결과만 기록한다. 카드 선택 요청만으로 내 기록이 생성되지 않는다. 같은 저장을 재시도할 때는 같은 `requestId`를 재사용한다. 기존 요청 ID에 다른 값을 보내면 `409`가 반환된다. 추천 토큰은 2시간 동안 유효하며 현재 익명 세션에 묶인다. 기록은 현재 브라우저의 세션 쿠키로 조회되고 여러 기기에서 공유되지 않는다.
+
+추천 모드 `text`, `topic`, `browse`는 선택적으로 `constraints`를 받는다. `maxMinutes`(0~999), `indoorsOnly`, `easyOnly`로 후보를 제한한다. 원문에서 확인한 조건과 요청 조건을 함께 적용하고 다시 추천할 때도 유지한다. 기록 요약은 `day`, `week`, `month`, `quarter`, `year`를 지원한다. `date=YYYY-MM-DD`를 생략하면 한국 현지 날짜다. 주의 시작은 월요일이며 빈 버킷은 생략한다. 카운트는 완료·일부 시도·보류를 각각 반환한다.
 
 프론트는 배포 시 같은 출처의 `/api/v1`을 호출한다. 개발 중 프론트 서버에서는 `/api`를 백엔드로 프록시한다. 날짜는 UTC ISO 8601로 받고 화면의 지역 시간으로 표시한다. 응답 오류 형식은 `{"error":{"code":"INVALID_INPUT","message":"..."}}`다.
 
@@ -55,14 +59,32 @@ PC Figma의 홈, 고민 입력, 주제 선택, 공감과 한 문장, 행동카�
 { "mode": "demo", "synthetic": true, "scenarioId": "school-focus" }
 ```
 
-가상 문장을 직접 써서 체험하려면 `scenarioId` 자리에 `syntheticText`를 보낸다. `bootstrap.demo.geminiEnabled`가 참일 때만 노출하고 가상의 내용만 전송된다는 점을 화면에 표시한다. 전송 전에 도움 안내 분기를 검사한다. Gemini 호출이 시간 초과되거나 한도에 도달해도 적합한 카드가 있으면 HTTP 200의 `ready`와 `empathy.kind: "template"`을 반환한다. `503 GEMINI_UNAVAILABLE`는 Gemini 시연이 비활성화된 환경에서 시연 경로를 호출한 경우에 반환한다. 승인된 인용문 데이터가 등록되기 전에는 `quote: null`이다. 시연의 명시적 표현 검사는 임상적으로 검증된 위험 탐지기가 아니다.
+가상 문장을 직접 써서 체험하려면 `scenarioId` 자리에 `syntheticText`를 보낸다. `bootstrap.demo.geminiEnabled`가 참일 때 가상 데이터 전용임을 표시한다. 명시적인 지원 요청은 생성하기 전에 도움 화면으로 분기한다. 시연의 표현 검사는 검증된 위험 탐지기가 아니다.
+
+- 바로 생성되면 HTTP 200과 `empathy.kind: "generated"`를 반환한다. 짧은 대기 시간 안에 생성되지 않으면 HTTP 202, `state: "pending"`, `statusPath`, `retryAfterSeconds`를 반환한다.
+- 프론트는 같은 세션에서 `GET statusPath`를 호출한다. 202면 안내된 시간 뒤 다시 조회하고 200이면 공감 문구와 카드를 한 번에 표시한다. 대기 중 사용자가 종료하면 `DELETE statusPath`로 취소한다. 큐가 가득 차면 HTTP 429, 생성이 실패하거나 기한을 넘으면 HTTP 503으로 재시도를 안내한다.
+- 대기 데이터는 프로세스 메모리에 있고 서버를 재시작하면 사라진다. 가상 원문은 완료·실패·취소 시 대기 객체에서 제거한다. 완료된 결과는 완료 시점부터 5분 동안 같은 브라우저에서 조회할 수 있다. 공개 서비스용 경로는 시연 큐를 사용하지 않는다.
 
 ## 동시 사용과 Gemini 한도
 
-50개 익명 세션이 추천을 요청하고 기록을 저장·조회하는 흐름을 단일 Node 프로세스에서 테스트한다. 테스트의 Gemini 응답은 모의 응답이다. 실제 프로젝트의 무료 할당량과 호스팅 환경의 수용량은 별도로 측정해야 한다.
+기본 동시 호출은 3건, 분당 호출은 15건, 실행 중과 대기를 합친 큐 용량은 50건이다. 최초 응답에서 최대 850ms를 기다린 뒤 대기 상태를 반환한다. 큐의 전체 기한은 5분이고 Gemini 단일 호출 제한 시간은 최대 4초다. Google이 429를 반환할 경우 `Retry-After` 또는 기본 60초를 적용해 남은 기한 안에서 다시 호출한다.
 
-시연에서 프로세스당 Gemini 동시 요청은 기본 3건, 분당 요청은 기본 15건으로 제한한다. `GEMINI_MAX_CONCURRENT`와 `GEMINI_REQUESTS_PER_MINUTE`로 조정할 수 있다. 여러 프로세스를 운영할 경우 Google 프로젝트 할당량을 공유한다. 실제 한도는 [Google AI Studio](https://aistudio.google.com/rate-limit)에서 확인한다.
+`GEMINI_MAX_CONCURRENT`, `GEMINI_REQUESTS_PER_MINUTE`, `GEMINI_QUEUE_SIZE`, `GEMINI_INLINE_MS`, `GEMINI_QUEUE_DEADLINE_MS`로 조정한다. 15 RPM 그대로 빈 큐에 50건이 한꺼번에 들어오면 마지막 묶음은 빨라도 약 3분 뒤 시작한다. 큐의 수용량과 사용자에게 보장 가능한 응답 시간은 별개이며, 실제 동시 사용 계획에 맞춰 [Google AI Studio의 프로젝트 한도](https://aistudio.google.com/rate-limit)와 배포 환경을 확인한다. 여러 프로세스가 하나의 프로젝트 할당량을 공유하므로 이 프로토타입 큐는 단일 프로세스에서 운영한다. 테스트는 모의 Gemini로 50개 세션이 생성 응답을 받고 각자 기록을 저장·조회하는 흐름을 검증한다.
+
+## 운영자 API
+
+서비스 모드에서 `ONGI_ADMIN_TOKEN`을 환경 변수로 설정하고 `Authorization: Bearer <토큰>`을 보낸다. 32바이트 이상 무작위 값의 base64url 표현을 사용한다. 운영 토큰은 사용자용 프론트에 넣거나 공개하지 않는다. 운영 라우트는 내부 백엔드 또는 운영 접근으로 제한한다.
+
+| 요청 | 용도 |
+| --- | --- |
+| `GET /api/v1/admin/catalog` | 최신 편집본과 버전 번호를 조회한다. |
+| `PUT /api/v1/admin/catalog` | 최신 `baseRevision`, `note`, `catalog`, `publish`로 새 버전을 만든다. 초안은 `publish: false`로 저장한다. 여러 수정이 겹치면 먼저 성공한 버전이 우선이고 다른 수정에는 409가 반환된다. |
+| `GET /api/v1/admin/catalog/revisions?before=4` | 지정 버전 미만의 최근 50개 수정 이력을 조회한다. |
+| `GET /api/v1/admin/catalog/revisions/{revision}` | 해당 버전의 편집 내용을 조회한다. |
+| `GET /api/v1/admin/recommendation-audit` | 최근 30일 안의 추천 검토 기록을 최신순 최대 200개 조회한다. |
+
+카탈로그는 `topics`, `cards`, `quotes`, `help`로 구성한다. 카드에는 난이도와 승인 여부를 입력한다. 게시 시 승인된 카드·명언은 HTTPS 출처, 이용 조건, 검토자, 검토일이 필요하다. 도움 안내도 검토 정보를 입력해야 게시할 수 있다. 안내 링크가 있으면 HTTPS 주소를 사용한다. 게시된 스냅샷이 공개 화면에 적용되고 미승인 콘텐츠 및 내부 검토 필드는 공개 API에서 제외된다. 검토용 추천 기록에는 주제·명시된 조건·카드 ID·선택 ID·카탈로그 버전을 보관하고 고민 원문, 회고, 사용자 식별자와 세션 정보는 넣지 않는다. 추천 화면에서 처음 고른 카드가 검토 기록에 남으며, 개인 기록은 사용자가 따로 저장할 때만 생성된다.
 
 ## 로컬 실행
 
-Node.js 24 이상에서 저장소 루트에서 `npm run dev` 실행 후 `http://127.0.0.1:3000/api/v1/bootstrap`을 연다. 개발 모드는 Figma 체험용 카드 데이터를 사용한다. `npm start`는 `ONGI_CATALOG_PATH`에 지정한 서비스용 카탈로그와 `ONGI_SECRET` 및 HTTPS `ONGI_PUBLIC_ORIGIN` 없이 실행되지 않는다. 로컬 개발은 기본적으로 메모리에 기록을 저장한다. 재시작 후에도 기록을 유지하려면 `ONGI_DB_PATH`와 최소 32바이트의 고정 `ONGI_SECRET`을 설정한다. `npm test`로 HTTP 계약과 저장 경계를 확인한다. 현재 프론트 코드가 없는 상태라 PC Figma를 기준으로 규격을 작성했다.
+Node.js 24 이상에서 저장소 루트에서 `npm run dev` 실행 후 `http://127.0.0.1:3000/api/v1/bootstrap`을 연다. 개발 모드는 Figma 체험용 카드 데이터를 사용한다. `npm start`는 `ONGI_CATALOG_PATH`에 지정한 서비스용 카탈로그와 `ONGI_SECRET` 및 HTTPS `ONGI_PUBLIC_ORIGIN` 없이 실행되지 않는다. 로컬 개발은 기본적으로 메모리에 기록을 저장한다. 재시작 후에도 기록을 유지하려면 `ONGI_DB_PATH`와 최소 32바이트의 고정 `ONGI_SECRET`을 설정한다. `npm test`로 HTTP 계약과 저장 경계를 확인한다. 서비스 모드의 카탈로그 파일은 첫 기동 때 초기 게시본으로 등록된다. 이후 게시 내용은 SQLite 수정 이력에서 읽는다. 승인된 서비스 콘텐츠는 운영자가 제공해야 한다. 프론트 통신 규격은 PC Figma 화면을 기준으로 한다.

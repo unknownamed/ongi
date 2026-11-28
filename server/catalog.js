@@ -26,6 +26,7 @@ export const demoCatalog = {
     id, title, category, categoryLabel, minutes, location, description, easierAlternative,
     stopInstruction: '그만두고 싶으면 언제든 멈춰도 괜찮아요.',
     topicIds,
+    difficulty: 'easy',
     approved: false,
   })),
   quotes: [],
@@ -69,4 +70,83 @@ export function validateCatalog(catalog, demo) {
     throw new Error('Invalid catalog help');
   }
   return { ...catalog, cards: catalog.cards.filter(card => demo || card.approved === true) };
+}
+
+const httpsSource = value => {
+  const url = typeof value === 'string' && URL.parse(value);
+  return url?.protocol === 'https:' && !url.username && !url.password;
+};
+
+const nonBlank = value => typeof value === 'string' && value.trim().length > 0;
+const only = (value, keys) =>
+  value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).every(key => keys.includes(key));
+
+function reviewShape(review) {
+  if (!only(review, ['status', 'reviewedBy', 'reviewedOn']) || !['draft', 'approved'].includes(review.status)) return false;
+  if (review.reviewedBy !== undefined && !nonBlank(review.reviewedBy)) return false;
+  if (review.reviewedOn === undefined) return true;
+  const time = Date.parse(review.reviewedOn);
+  return /^\d{4}-\d{2}-\d{2}$/.test(review.reviewedOn) &&
+    Number.isFinite(time) && new Date(time).toISOString().slice(0, 10) === review.reviewedOn;
+}
+
+function reviewed(item) {
+  return item.review?.status === 'approved' && Boolean(item.review.reviewedBy && item.review.reviewedOn);
+}
+
+function provenance(item) {
+  return typeof item.sourceLabel === 'string' && item.sourceLabel.trim() &&
+    httpsSource(item.sourceUrl) && typeof item.usageTerms === 'string' && item.usageTerms.trim();
+}
+
+export function validateManagedCatalog(catalog, publish) {
+  const live = validateCatalog(catalog, false);
+  const sourceFields = ['sourceLabel', 'sourceUrl', 'usageTerms', 'review'];
+  if (!only(catalog, ['topics', 'cards', 'quotes', 'help']) ||
+      catalog.topics.some(item => !only(item, ['id', 'label', 'empathy'])) ||
+      catalog.cards.some(item => !only(item, ['id', 'title', 'category', 'categoryLabel', 'minutes', 'location',
+        'description', 'easierAlternative', 'stopInstruction', 'topicIds', 'difficulty', 'approved', ...sourceFields])) ||
+      catalog.quotes.some(item => !only(item, ['text', 'approved', 'topicIds', ...sourceFields])) ||
+      !only(catalog.help, ['title', 'message', 'steps', 'links', 'review']) ||
+      catalog.help.steps.some(item => !only(item, ['title', 'body']))) {
+    throw new Error('지원하지 않는 카탈로그 필드가 있어요.');
+  }
+  if ([...catalog.cards, ...catalog.quotes].some(item =>
+      (item.sourceLabel !== undefined && !nonBlank(item.sourceLabel)) ||
+      (item.usageTerms !== undefined && !nonBlank(item.usageTerms)) ||
+      (item.sourceUrl !== undefined && !httpsSource(item.sourceUrl))) ||
+      [...catalog.cards, ...catalog.quotes, catalog.help].some(item =>
+        item.review !== undefined && !reviewShape(item.review))) {
+    throw new Error('출처 또는 검토 정보 형식을 확인해 주세요.');
+  }
+  if (!catalog.topics.length || catalog.topics.length > 40 || catalog.cards.length > 500 ||
+      catalog.quotes.length > 500 || catalog.help.steps.length > 25 ||
+      catalog.quotes.some(quote => !quote || typeof quote.text !== 'string' || !quote.text.trim()) ||
+      [...catalog.cards, ...catalog.quotes].some(item => typeof item.approved !== 'boolean')) {
+    throw new Error('콘텐츠 종류와 승인 상태를 확인해 주세요.');
+  }
+  const topicIds = new Set(catalog.topics.map(topic => topic.id));
+  if (catalog.quotes.some(quote => quote.topicIds !== undefined &&
+      (!Array.isArray(quote.topicIds) || quote.topicIds.some(id => !topicIds.has(id))))) {
+    throw new Error('명언의 주제를 확인해 주세요.');
+  }
+  if (catalog.cards.some(card => !['easy', 'moderate'].includes(card.difficulty))) {
+    throw new Error('카드마다 난이도를 지정해 주세요.');
+  }
+  const links = catalog.help.links ?? [];
+  if (!Array.isArray(links) || links.length > 20 || links.some(link =>
+    !only(link, ['label', 'url']) || !nonBlank(link.label) || !httpsSource(link.url))) {
+    throw new Error('도움 안내 링크에는 이름과 HTTPS 주소가 필요해요.');
+  }
+  if (publish && (!reviewed(catalog.help) ||
+      [...live.cards, ...catalog.quotes.filter(quote => quote.approved)].some(item => !reviewed(item) || !provenance(item)))) {
+    throw new Error('게시 전에 도움 안내와 승인 콘텐츠의 검토 기록 및 출처·이용 조건을 확인해 주세요.');
+  }
+  return live;
+}
+
+export function publicHelp({ title, message, steps, links }) {
+  const result = { title, message, steps: steps.map(({ title, body }) => ({ title, body })) };
+  if (links?.length) result.links = links.map(({ label, url }) => ({ label, url }));
+  return result;
 }

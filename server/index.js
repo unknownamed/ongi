@@ -28,6 +28,10 @@ const server = createOngiServer({
   geminiDemo: gemini ? createGeminiDemo({ key: env.GEMINI_API_KEY, model: env.GEMINI_MODEL }) : undefined,
   geminiConcurrency: Number(env.GEMINI_MAX_CONCURRENT ?? 3),
   geminiRequestsPerMinute: Number(env.GEMINI_REQUESTS_PER_MINUTE ?? 15),
+  geminiQueueSize: Number(env.GEMINI_QUEUE_SIZE ?? 50),
+  geminiInlineMs: Number(env.GEMINI_INLINE_MS ?? 850),
+  geminiDeadlineMs: Number(env.GEMINI_QUEUE_DEADLINE_MS ?? 300000),
+  adminToken: env.ONGI_ADMIN_TOKEN,
   publicOrigin: origin ? new URL(origin).origin : undefined,
 });
 server.listen(port, '127.0.0.1', () => {

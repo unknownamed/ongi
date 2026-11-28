@@ -1,8 +1,10 @@
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { createServer } from 'node:http';
 import { createSecurity, createStore } from './storage.js';
-import { scenarios, validateCatalog } from './catalog.js';
+import { createGeminiQueue } from './gemini-queue.js';
+import { publicHelp, scenarios, validateCatalog, validateManagedCatalog } from './catalog.js';
 import { shouldShowSupport, template } from './empathy.js';
+import { koreanDate, summarizeRecords } from './record-summary.js';
 
 const PREFIX = '/api/v1';
 const BODY_LIMIT = 8192;
@@ -11,12 +13,13 @@ const REFLECTION_LIMIT = 160;
 const SESSION_SECONDS = 60 * 60 * 24 * 365;
 const TOKEN_SECONDS = 60 * 60 * 2;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const PERIODS = new Set(['day', 'week', 'month', 'quarter', 'year']);
 const OUTCOMES = new Set(['completed', 'partial', 'deferred']);
 const LOCAL_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]']);
 const REQUEST_FIELDS = {
-  browse: ['mode'],
-  topic: ['mode', 'topicId'],
-  text: ['mode', 'text'],
+  browse: ['mode', 'constraints'],
+  topic: ['mode', 'topicId', 'constraints'],
+  text: ['mode', 'text', 'constraints'],
   reroll: ['mode', 'recommendationToken'],
   demo: ['mode', 'scenarioId', 'syntheticText', 'synthetic'],
 };
@@ -44,17 +47,17 @@ function textField(value, limit, label) {
   return trimmed;
 }
 
-async function jsonBody(req) {
+async function jsonBody(req, limit = BODY_LIMIT) {
   if (req.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/json') {
     throw new HttpError(415, 'UNSUPPORTED_MEDIA_TYPE', 'application/json 형식이 필요해요.');
   }
   const sizeError = () => new HttpError(413, 'BODY_TOO_LARGE', '요청 크기가 너무 커요.');
-  if (Number(req.headers['content-length']) > BODY_LIMIT) throw sizeError();
+  if (Number(req.headers['content-length']) > limit) throw sizeError();
   const chunks = [];
   let length = 0;
   for await (const chunk of req.iterator({ destroyOnReturn: false })) {
     length += chunk.length;
-    if (length > BODY_LIMIT) {
+    if (length > limit) {
       req.resume();
       throw sizeError();
     }
@@ -111,16 +114,18 @@ function explainedContext(text) {
     topicId: topicMatches.length === 1 ? topicMatches[0][0] : null,
     maxMinutes: timeLimits.length ? Math.min(...timeLimits) : null,
     indoorsOnly: /실내에서만|밖에\s*나갈\s*수\s*없|실외는\s*어려/.test(normalized),
+    easyOnly: /쉬운\s*(?:것|걸|행동)|간단한\s*(?:것|걸|행동)|어려운\s*(?:건|것은)\s*못/.test(normalized),
   };
 }
 
-function selectCards(cards, { topicId, maxMinutes, indoorsOnly }, excluded) {
+function selectCards(cards, { topicId, maxMinutes, indoorsOnly, easyOnly }, excluded) {
   const categories = new Set();
   const choices = [];
   for (const card of cards) {
     if (excluded.includes(card.id) || categories.has(card.category) ||
         (topicId && !card.topicIds.includes(topicId)) ||
         (maxMinutes !== null && card.minutes > maxMinutes) ||
+        (easyOnly && card.difficulty !== 'easy') ||
         (indoorsOnly && !['실내', '어디서나'].includes(card.location))) continue;
     categories.add(card.category);
     choices.push(publicCard(card));
@@ -136,45 +141,41 @@ function safeSyntheticText(text) {
   return text;
 }
 
-export function createOngiServer({ secret, database, catalog, demo = false, geminiDemo, publicOrigin,
-  geminiConcurrency = 3, geminiRequestsPerMinute = 15 }) {
+export function createOngiServer({ secret, database, catalog, demo = false, geminiDemo, publicOrigin, adminToken,
+  geminiConcurrency = 3, geminiRequestsPerMinute = 15, geminiQueueSize = 50, geminiInlineMs = 850, geminiDeadlineMs = 300000 }) {
   if (typeof secret !== 'string' || Buffer.byteLength(secret) < 32) throw new Error('ONGI_SECRET must be at least 32 bytes');
   if (!demo && geminiDemo) throw new Error('Gemini demo cannot run in service mode');
-  if (![geminiConcurrency, geminiRequestsPerMinute].every(value => Number.isSafeInteger(value) && value > 0)) {
-    throw new Error('Gemini limits must be positive integers');
+  if (![geminiConcurrency, geminiRequestsPerMinute].every(value => Number.isSafeInteger(value) && value > 0) ||
+      !Number.isInteger(geminiQueueSize) || geminiQueueSize < 1 || geminiQueueSize > 100 ||
+      !Number.isInteger(geminiInlineMs) || geminiInlineMs < 1 || geminiInlineMs > 2000 ||
+      !Number.isInteger(geminiDeadlineMs) || geminiDeadlineMs < geminiInlineMs || geminiDeadlineMs > 600000) {
+    throw new Error('Invalid Gemini concurrency, quota, queue capacity or timing settings');
   }
-  const data = validateCatalog(catalog, demo);
-  const topics = new Map(data.topics.map(topic => [topic.id, topic]));
-  const cards = new Map(data.cards.map(card => [card.id, card]));
-  const approvedQuote = data.quotes.find(quote => quote?.approved === true);
-  const quote = approvedQuote ? {
-    text: approvedQuote.text, sourceLabel: approvedQuote.sourceLabel, sourceUrl: approvedQuote.sourceUrl,
-  } : null;
+  if (adminToken !== undefined && (typeof adminToken !== 'string' || !/^[a-zA-Z0-9_-]{43,}$/.test(adminToken))) {
+    throw new Error('ONGI_ADMIN_TOKEN must be at least 43 base64url characters');
+  }
+  if (demo) validateCatalog(catalog, true);
+  else validateManagedCatalog(catalog, true);
   const security = createSecurity(secret);
-  const storage = createStore(database, security);
-  const cookieName = demo ? 'ongi_demo_session' : '__Host-ongi_session';
-  const geminiCallTimes = [];
-  let geminiInFlight = 0;
-  let geminiRetryAt = 0;
-
-  async function demoEmpathy(input, topicId) {
-    const fallback = { kind: 'template', text: topics.get(topicId)?.empathy ?? template };
-    const now = Date.now();
-    while (geminiCallTimes.length && geminiCallTimes[0] <= now - 60_000) geminiCallTimes.shift();
-    if (now < geminiRetryAt || geminiInFlight >= geminiConcurrency ||
-        geminiCallTimes.length >= geminiRequestsPerMinute) return fallback;
-
-    geminiInFlight++;
-    geminiCallTimes.push(now);
-    try {
-      return { kind: 'generated', text: await geminiDemo(input) };
-    } catch (error) {
-      if (error?.status === 429) geminiRetryAt = Math.max(geminiRetryAt, Date.now() + (error.retryMs ?? 60_000));
-      return fallback;
-    } finally {
-      geminiInFlight--;
+  const storage = createStore(database, security, catalog, demo);
+  const adminDigest = adminToken === undefined ? null : Buffer.from(security.sign('admin', adminToken));
+  let cached;
+  function catalogSnapshot() {
+    if (storage.content.publishedID() !== cached?.revision) {
+      const snapshot = storage.content.published();
+      const data = validateCatalog(snapshot.catalog, demo);
+      cached = { revision: snapshot.revision, data,
+        topics: new Map(data.topics.map(topic => [topic.id, topic])),
+        cards: new Map(data.cards.map(card => [card.id, card])) };
     }
+    return cached;
   }
+
+  const cookieName = demo ? 'ongi_demo_session' : '__Host-ongi_session';
+  const geminiQueue = geminiDemo && createGeminiQueue({
+    generate: geminiDemo, concurrency: geminiConcurrency, requestsPerMinute: geminiRequestsPerMinute,
+    queueSize: geminiQueueSize, inlineMs: geminiInlineMs, deadlineMs: geminiDeadlineMs,
+  });
 
   function readOwner(req) {
     const cookie = (req.headers.cookie ?? '').split(';').map(part => part.trim())
@@ -190,6 +191,7 @@ export function createOngiServer({ secret, database, catalog, demo = false, gemi
   }
 
   function bootstrap(req, res) {
+    const { data, topics } = catalogSnapshot();
     if (!readOwner(req)) {
       const token = security.pack('cookie', { id: randomBytes(32).toString('base64url') }, SESSION_SECONDS);
       res.setHeader('Set-Cookie', `${cookieName}=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${SESSION_SECONDS}${demo ? '' : '; Secure'}`);
@@ -215,12 +217,29 @@ export function createOngiServer({ secret, database, catalog, demo = false, gemi
     const mode = body.mode;
     if (typeof mode !== 'string' || !Object.hasOwn(REQUEST_FIELDS, mode)) invalid('추천 방식을 선택해 주세요.');
     allowedFields(body, REQUEST_FIELDS[mode]);
+    const { revision, data, topics } = catalogSnapshot();
     let topicId = null;
     let empathy = null;
     let rawText = null;
     let excluded = [];
     let maxMinutes = null;
     let indoorsOnly = false;
+    let easyOnly = false;
+    if (Object.hasOwn(body, 'constraints')) {
+      const constraints = body.constraints;
+      if (!constraints || typeof constraints !== 'object' || Array.isArray(constraints)) invalid('추천 조건을 확인해 주세요.');
+      allowedFields(constraints, ['maxMinutes', 'indoorsOnly', 'easyOnly']);
+      if (constraints.maxMinutes !== undefined &&
+          (!Number.isInteger(constraints.maxMinutes) || constraints.maxMinutes < 0 || constraints.maxMinutes > 999)) {
+        invalid('가능한 시간을 0~999분으로 입력해 주세요.');
+      }
+      for (const key of ['indoorsOnly', 'easyOnly']) {
+        if (constraints[key] !== undefined && typeof constraints[key] !== 'boolean') invalid('추천 조건을 확인해 주세요.');
+      }
+      maxMinutes = constraints.maxMinutes ?? null;
+      indoorsOnly = constraints.indoorsOnly === true;
+      easyOnly = constraints.easyOnly === true;
+    }
     if (mode === 'text') {
       rawText = textField(body.text, TEXT_LIMIT, '고민');
       empathy = { kind: 'template', text: template };
@@ -237,6 +256,7 @@ export function createOngiServer({ secret, database, catalog, demo = false, gemi
       excluded = prev.cardIds;
       maxMinutes = prev.maxMinutes ?? null;
       indoorsOnly = prev.indoorsOnly === true;
+      easyOnly = prev.easyOnly === true;
     }
     if (mode === 'demo') {
       if (!demo) notFound();
@@ -259,27 +279,60 @@ export function createOngiServer({ secret, database, catalog, demo = false, gemi
     if (rawText) {
       const context = explainedContext(rawText);
       topicId ??= topics.has(context.topicId) ? context.topicId : null;
-      ({ maxMinutes, indoorsOnly } = context);
+      if (context.maxMinutes !== null) maxMinutes = Math.min(maxMinutes ?? Infinity, context.maxMinutes);
+      indoorsOnly ||= context.indoorsOnly;
+      easyOnly ||= context.easyOnly;
       if (mode === 'text' && topicId) empathy.text = topics.get(topicId).empathy;
     }
-    const choices = selectCards(data.cards, { topicId, maxMinutes, indoorsOnly }, excluded);
+    const choices = selectCards(data.cards, { topicId, maxMinutes, indoorsOnly, easyOnly }, excluded);
     if (!choices.length) {
       return json(res, 200, { state: 'no_cards', message: '지금 맞는 카드를 찾지 못했어요. 다른 주제를 골라볼까요?' });
     }
-    if (mode === 'demo') {
-      const input = safeSyntheticText(rawText);
-      if (!geminiDemo) throw new HttpError(503, 'GEMINI_UNAVAILABLE', 'Gemini가 켜져 있는 시연 서버에서 다시 시도해 주세요.');
-      empathy = await demoEmpathy(input, topicId);
+    const ready = empathy => {
+      const approved = empathy && (data.quotes.find(item => item.approved && item.topicIds?.includes(topicId)) ??
+        data.quotes.find(item => item.approved && !item.topicIds?.length));
+      const quote = approved ? { text: approved.text, sourceLabel: approved.sourceLabel, sourceUrl: approved.sourceUrl } : null;
+      const cardIds = choices.map(card => card.id);
+      const auditId = randomUUID();
+      storage.content.addAudit({ id: auditId, mode, topicId, catalogRevision: revision, cardIds, maxMinutes, indoorsOnly, easyOnly });
+      return {
+        state: 'ready', empathy, quote, cards: choices,
+        recommendationToken: security.pack('recommendation', {
+          owner, topicId, maxMinutes, indoorsOnly, easyOnly, cardIds, revision, auditId,
+        }, TOKEN_SECONDS),
+      };
+    };
+    if (mode !== 'demo') return json(res, 200, ready(empathy));
+
+    const input = safeSyntheticText(rawText);
+    if (!geminiQueue) unavailable();
+    const job = geminiQueue.submit(owner, input, generated => ready({ kind: 'generated', text: generated }));
+    if (!job) {
+      res.setHeader('Retry-After', '3');
+      throw new HttpError(429, 'GEMINI_QUEUE_FULL', '대기 중인 요청이 많아요. 잠시 뒤 다시 시도해 주세요.');
     }
-    return json(res, 200, {
-      state: 'ready',
-      empathy,
-      quote: empathy ? quote : null,
-      cards: choices,
-      recommendationToken: security.pack('recommendation', {
-        owner, topicId, maxMinutes, indoorsOnly, cardIds: choices.map(card => card.id),
-      }, TOKEN_SECONDS),
-    });
+    const cancel = () => geminiQueue.cancel(job.id, owner);
+    res.once('close', cancel);
+    try {
+      await geminiQueue.waitInline(job, res);
+    } finally {
+      res.off('close', cancel);
+    }
+    if (!res.destroyed) respondToJob(res, job);
+  }
+
+  function unavailable() {
+    throw new HttpError(503, 'GEMINI_UNAVAILABLE', '공감 응답을 받지 못했어요. 잠시 뒤 다시 시도해 주세요.');
+  }
+
+  function respondToJob(res, job) {
+    if (job.state === 'ready') return json(res, 200, job.result);
+    if (job.state === 'failed') unavailable();
+    if (job.state === 'cancelled') notFound();
+    const statusPath = `${PREFIX}/recommendation-jobs/${job.id}`;
+    res.setHeader('Location', statusPath);
+    res.setHeader('Retry-After', '2');
+    return json(res, 202, { state: 'pending', statusPath, retryAfterSeconds: 2 });
   }
 
   async function save(req, res, owner) {
@@ -298,31 +351,110 @@ export function createOngiServer({ secret, database, catalog, demo = false, gemi
     if (prior?.conflict) throw conflict();
     if (prior) return json(res, 200, prior.record);
     const recommendation = readRecommendation(body.recommendationToken, owner);
-    const card = cards.get(body.cardId);
+    const original = recommendation.revision ? storage.content.revision(recommendation.revision) : null;
+    const card = original?.catalog.cards.find(item => item.id === body.cardId) ?? catalogSnapshot().cards.get(body.cardId);
     if (!card || !recommendation.cardIds.includes(card.id)) invalid('추천에 포함된 행동카드를 선택해 주세요.');
     const result = storage.create(owner, requestId, fingerprint, {
       cardId: card.id, cardTitle: card.title, outcome: body.outcome, reflection,
-    });
+    }, recommendation.auditId);
     if (result.conflict) throw conflict();
     return json(res, result.created ? 201 : 200, result.record);
+  }
+
+  async function admin(req, res, path, query) {
+    if (demo || !adminDigest) notFound();
+    const header = req.headers.authorization;
+    const token = typeof header === 'string' && /^Bearer ([a-zA-Z0-9_-]{43,})$/i.exec(header)?.[1];
+    if (!token || !timingSafeEqual(adminDigest, Buffer.from(security.sign('admin', token)))) {
+      res.setHeader('WWW-Authenticate', 'Bearer');
+      throw new HttpError(401, 'ADMIN_AUTH_REQUIRED', '운영자 인증이 필요해요.');
+    }
+    const { method } = req;
+    if (path === `${PREFIX}/admin/catalog`) {
+      if (method === 'GET') return json(res, 200, storage.content.latest());
+      if (method === 'PUT') {
+        const body = await jsonBody(req, 524_288);
+        allowedFields(body, ['baseRevision', 'publish', 'note', 'catalog']);
+        if (!Number.isSafeInteger(body.baseRevision) || body.baseRevision < 1 || typeof body.publish !== 'boolean') {
+          invalid('기준 버전과 게시 여부를 확인해 주세요.');
+        }
+        const note = textField(body.note, 240, '수정 사유');
+        try {
+          validateManagedCatalog(body.catalog, body.publish);
+        } catch {
+          invalid('카탈로그 형식, 출처, 이용 조건과 검토 정보를 확인해 주세요.');
+        }
+        const revision = storage.content.write({ ...body, note });
+        if (!revision) throw new HttpError(409, 'CATALOG_CONFLICT', '새 수정본이 있어요. 최신 버전을 다시 확인해 주세요.');
+        return json(res, 201, revision);
+      }
+    }
+    if (method === 'GET' && path === `${PREFIX}/admin/catalog/revisions`) {
+      const before = Number(query.get('before') ?? Number.MAX_SAFE_INTEGER);
+      if (!Number.isSafeInteger(before) || before < 1) invalid('조회 버전을 확인해 주세요.');
+      return json(res, 200, { items: storage.content.history(before) });
+    }
+    if (method === 'GET' && path.startsWith(`${PREFIX}/admin/catalog/revisions/`)) {
+      const id = Number(path.split('/').at(-1));
+      const revision = Number.isSafeInteger(id) && id > 0 && storage.content.revision(id);
+      if (revision) return json(res, 200, revision);
+    }
+    if (method === 'GET' && path === `${PREFIX}/admin/recommendation-audit`) {
+      return json(res, 200, { items: storage.content.audit() });
+    }
+    notFound();
   }
 
   const server = createServer({ requestTimeout: 15000, headersTimeout: 10000 }, async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     try {
-      const path = new URL(req.url, 'http://localhost').pathname;
+      const { pathname: path, searchParams } = new URL(req.url, 'http://localhost');
       const method = req.method;
-      if ((method === 'POST' || method === 'DELETE') && !sameOrigin(req, publicOrigin)) {
+      if (['POST', 'PUT', 'DELETE'].includes(method) && !sameOrigin(req, publicOrigin)) {
         throw new HttpError(403, 'INVALID_ORIGIN', '허용되지 않은 출처의 요청이에요.');
       }
       if (method === 'GET' && path === '/healthz') return json(res, 200, { status: 'ok' });
       if (method === 'GET' && path === `${PREFIX}/bootstrap`) return bootstrap(req, res);
-      if (method === 'GET' && path === `${PREFIX}/help`) return json(res, 200, data.help);
+      if (method === 'GET' && path === `${PREFIX}/help`) return json(res, 200, publicHelp(catalogSnapshot().data.help));
+      if (path.startsWith(`${PREFIX}/admin/`)) return await admin(req, res, path, searchParams);
+      if (method === 'POST' && path === `${PREFIX}/selections`) {
+        const owner = requireOwner(req);
+        const body = await jsonBody(req);
+        allowedFields(body, ['cardId', 'recommendationToken']);
+        const recommendation = readRecommendation(body.recommendationToken, owner);
+        if (!recommendation.cardIds.includes(body.cardId)) invalid('추천에 포함된 행동카드를 선택해 주세요.');
+        if (recommendation.auditId) storage.content.choose(recommendation.auditId, body.cardId);
+        return json(res, 204);
+      }
+      if (method === 'GET' && path === `${PREFIX}/records/summary`) {
+        const owner = requireOwner(req);
+        const period = searchParams.get('period') ?? 'week';
+        const day = searchParams.get('date') ?? koreanDate();
+        if (!PERIODS.has(period) || !/^[12]\d{3}-\d{2}-\d{2}$/.test(day) ||
+            !Number.isFinite(Date.parse(day)) || new Date(day).toISOString().slice(0, 10) !== day) {
+          invalid('조회 기간과 날짜를 확인해 주세요.');
+        }
+        return json(res, 200, summarizeRecords(period, day, (start, end) => storage.listWindow(owner, start, end)));
+      }
       if (method === 'POST' && path === `${PREFIX}/recommendations`) return await recommend(req, res, requireOwner(req));
+      const jobMatch = /^\/api\/v1\/recommendation-jobs\/([a-f0-9-]{36})$/i.exec(path);
+      if (jobMatch && (method === 'GET' || method === 'DELETE')) {
+        if (!geminiQueue) notFound();
+        requireLocalDemo(req);
+        const owner = requireOwner(req);
+        const id = jobMatch[1].toLowerCase();
+        if (method === 'DELETE') {
+          geminiQueue.cancel(id, owner);
+          return json(res, 204);
+        }
+        const job = geminiQueue.get(id, owner);
+        if (!job) notFound();
+        return respondToJob(res, job);
+      }
       const cardMatch = /^\/api\/v1\/cards\/([a-z][a-z0-9-]{0,39})$/.exec(path);
       if (method === 'GET' && cardMatch) {
-        const card = cards.get(cardMatch[1]);
+        const card = catalogSnapshot().cards.get(cardMatch[1]);
         if (!card) notFound();
         return json(res, 200, publicCard(card));
       }
@@ -350,6 +482,6 @@ export function createOngiServer({ secret, database, catalog, demo = false, gemi
       return json(res, 500, { error: { code: 'INTERNAL_ERROR', message: '잠시 뒤 다시 시도해 주세요.' } });
     }
   });
-  server.on('close', storage.close);
+  server.on('close', () => { geminiQueue?.close(); storage.close(); });
   return server;
 }

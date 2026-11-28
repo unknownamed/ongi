@@ -1,0 +1,130 @@
+import { randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
+
+const MINUTE_MS = 60_000;
+
+export function createGeminiQueue({ generate, concurrency, requestsPerMinute, queueSize, inlineMs, deadlineMs }) {
+  const jobs = new Map();
+  const pending = [];
+  const calls = [];
+  let active = 0;
+  let cooldownUntil = 0;
+  let wake;
+  let closed = false;
+
+  function finish(job, state, result) {
+    job.state = state;
+    job.result = result;
+    job.expiresAt = Date.now() + MINUTE_MS * 5;
+    job.input = undefined;
+    job.onSuccess = undefined;
+    job.resolve();
+  }
+
+  function prune() {
+    const now = Date.now();
+    for (const [id, job] of jobs) {
+      if (job.expiresAt && job.expiresAt <= now) jobs.delete(id);
+    }
+  }
+
+  function drain() {
+    clearTimeout(wake);
+    if (closed || !pending.length) return;
+    const now = Date.now();
+    while (calls.length && calls[0] <= now - MINUTE_MS) calls.shift();
+    for (let index = pending.length - 1; index >= 0; index--) {
+      if (pending[index].deadline <= now) finish(pending.splice(index, 1)[0], 'failed');
+    }
+    const nextSlot = calls.length >= requestsPerMinute ? calls[0] + MINUTE_MS : now;
+    const allowedAt = Math.max(nextSlot, cooldownUntil);
+    while (pending.length && active < concurrency && allowedAt <= now && calls.length < requestsPerMinute) {
+      void run(pending.shift());
+    }
+    if (!pending.length) return;
+    const nextDeadline = Math.min(...pending.map(job => job.deadline));
+    const nextBudget = calls.length >= requestsPerMinute ? calls[0] + MINUTE_MS : allowedAt;
+    const nextAttempt = Math.max(nextBudget, cooldownUntil);
+    const next = nextAttempt > now ? Math.min(nextDeadline, nextAttempt) : nextDeadline;
+    wake = setTimeout(drain, Math.max(1, next - Date.now()));
+    wake.unref();
+  }
+
+  async function run(job) {
+    active++;
+    calls.push(Date.now());
+    const signal = AbortSignal.any([
+      job.controller.signal, AbortSignal.timeout(Math.max(1, job.deadline - Date.now())),
+    ]);
+    try {
+      const generated = await generate(job.input, signal);
+      if (job.state === 'pending') finish(job, 'ready', job.onSuccess(generated));
+    } catch (error) {
+      const rateLimited = error?.status === 429;
+      if (rateLimited) cooldownUntil = Math.max(cooldownUntil, Date.now() + (error.retryMs ?? MINUTE_MS));
+      if (job.state === 'pending') {
+        if (rateLimited && cooldownUntil < job.deadline) pending.push(job);
+        else finish(job, 'failed');
+      }
+    } finally {
+      active--;
+      drain();
+    }
+  }
+
+  function get(id, owner) {
+    prune();
+    const job = jobs.get(id);
+    return job?.owner === owner ? job : undefined;
+  }
+
+  return {
+    submit(owner, input, onSuccess) {
+      prune();
+      if (closed || active + pending.length >= queueSize) return null;
+      const job = { id: randomUUID(), owner, input, onSuccess, state: 'pending', deadline: Date.now() + deadlineMs,
+        controller: new AbortController() };
+      job.done = new Promise(resolve => { job.resolve = resolve; });
+      jobs.set(job.id, job);
+      pending.push(job);
+      drain();
+      return job;
+    },
+    get,
+    async waitInline(job, res) {
+      const controller = new AbortController();
+      const abort = () => controller.abort();
+      res.once('close', abort);
+      try {
+        const timeout = delay(inlineMs, undefined, { signal: controller.signal, ref: false })
+          .catch(error => { if (error.name !== 'AbortError') throw error; });
+        await Promise.race([job.done, timeout]);
+      } finally {
+        res.off('close', abort);
+        abort();
+      }
+    },
+    cancel(id, owner) {
+      const job = get(id, owner);
+      if (!job) return;
+      const index = pending.indexOf(job);
+      if (index >= 0) pending.splice(index, 1);
+      if (job.state === 'pending') {
+        finish(job, 'cancelled');
+        job.controller.abort();
+      }
+      jobs.delete(id);
+      drain();
+    },
+    close() {
+      closed = true;
+      clearTimeout(wake);
+      for (const job of jobs.values()) {
+        if (job.state === 'pending') finish(job, 'cancelled');
+        job.controller.abort();
+      }
+      pending.length = 0;
+      jobs.clear();
+    },
+  };
+}

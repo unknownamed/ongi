@@ -8,12 +8,13 @@ export function shouldShowSupport(text) {
 
 export function createGeminiDemo({ key, model = 'gemini-3.5-flash-lite', fetchImpl = fetch }) {
   if (!key || !/^gemini-[a-z0-9.-]+$/.test(model)) throw new Error('Gemini demo needs a valid API key and model name');
-  return async syntheticText => {
+  return async (syntheticText, signal) => {
+    const deadline = AbortSignal.timeout(4000);
     const response = await fetchImpl(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
       method: 'POST',
       redirect: 'error',
       headers: { 'content-type': 'application/json', 'x-goog-api-key': key },
-      signal: AbortSignal.timeout(10000),
+      signal: signal ? AbortSignal.any([signal, deadline]) : deadline,
       body: JSON.stringify({
         systemInstruction: { parts: [{ text:
           '성인 개발자가 입력한 가상의 서비스 시연 사례다. 사례에 직접 적힌 상황과 감정만 짧게 되짚는 한국어 공감 한 문장을 출력한다. 격식 없는 해요체를 쓴다. 예: “시험 결과가 걱정돼요.” → “시험 결과가 마음에 걸리는군요.” 말하지 않은 신체 반응이나 이유를 덧붙이지 않고 “누구나 그래요”처럼 일반화하지 않는다. 개인정보, 진단, 치료, 행동 추천, 확언, 명언, URL, 질문은 포함하지 않는다.'
