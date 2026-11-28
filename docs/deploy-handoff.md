@@ -47,7 +47,7 @@ npx vercel deploy
 
 ## 4. 프리뷰에서 확인
 
-1. 브라우저에서 사이트를 열고 보호된 시연 접근 인증으로 접속한다. 같은 주소의 `/healthz`가 성공해야 한다.
+1. 브라우저에서 배포 주소의 `/healthz`를 먼저 열고 보호된 시연 접근 인증으로 접속한다. 상태 응답을 확인한 뒤 같은 출처의 홈을 연다.
 2. 개발자 시연을 시작해 주제 선택, 자유 대화, 둘러보기를 확인한다. Gemini를 설정했다면 가상 입력 선택 후 공감 응답이 표시되는지 확인한다.
 3. 카드 교체·선택, 기록 저장·상세·삭제, 도움 안내, 대기 중 취소를 확인한다.
 4. Google 로그인을 켠 경우 승인된 주소에서 실제 계정 로그인과 로그아웃을 확인한다.
@@ -60,4 +60,4 @@ npm run test:browser
 ONGI_BROWSER_GEMINI=1 npm run test:browser
 ```
 
-브라우저 테스트는 설치된 Chrome을 사용한다. 실제 Gemini 테스트만 `GEMINI_API_KEY`가 필요하다. `ONGI_TEST_DATABASE_URL`을 테스트 DB에 설정하면 PostgreSQL 연동 테스트가 실행된다. Vercel 계정에 대한 실제 배포와 Google 계정 동의는 담당자의 환경에서 실행한다.
+전달 ZIP을 별도 폴더에 풀어 `npm ci` 후 PostgreSQL을 포함한 자동 테스트 29개와 Chrome 테스트 4개를 실행했다. Vercel 진입점을 로컬 HTTP로 불러 PostgreSQL 초기화·접근 인증·첫 카드 조회도 확인했다. 브라우저 테스트는 설치된 Chrome을 사용한다. 실제 Gemini 테스트만 `GEMINI_API_KEY`가 필요하다. `ONGI_TEST_DATABASE_URL`을 테스트 DB에 설정하면 PostgreSQL 연동 테스트가 실행된다. Vercel 계정에 대한 실제 배포와 Google 계정 동의는 담당자의 환경에서 실행한다.
