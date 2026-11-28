@@ -29,7 +29,8 @@ export function createRecommendationContent(db, demo) {
         CASE WHEN :topic IS NOT NULL AND json_array_length(topics) = 1 THEN 0 ELSE 1 END AS priority
       FROM ${cards}
       WHERE revision = :revision
-        AND (:topic IS NULL OR EXISTS (SELECT 1 FROM json_each(topics) WHERE value = :topic))
+        AND ((:topic IS NULL AND json_array_length(topics) <> 1)
+          OR EXISTS (SELECT 1 FROM json_each(topics) WHERE value = :topic))
         AND (:minutes IS NULL OR minutes <= :minutes)
         AND (:indoors = 0 OR location IN ('실내', '어디서나'))
         AND (:easy = 0 OR difficulty = 'easy')

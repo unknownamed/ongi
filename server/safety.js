@@ -4,14 +4,19 @@ const compact = text => text.normalize('NFKC').toLowerCase().replace(/[\s\p{P}\p
 
 // Routing cues for a prototype. See docs/empathy-safety.md for sources and limitations.
 const SUPPORT_CUES = [
-  /죽고싶|죽을거|죽어버리|살기싫|살고싶지않|살고싶은마음이없|삶을끝내|목숨을끊|스스로목숨|내몸을해치|(?:나를|스스로를)다치게하고싶|죽는게더낫/,
-  /(?:내가|나만|제가|저만)(?:없어지면|사라지면|죽으면).{0,12}(?:나을|나아|편할|편해|좋을|좋겠)/,
-  /^(?:자살|자해)$|(?:자살|자해)(?:하고싶|할생각|생각이|할계획|할거|하려|했어|했는데|시도|하는방법|방법을)/,
+  /죽고싶|죽을(?:거|것)(?!같)|죽어버리|살기싫|살고싶지않|살고싶은마음이없|삶을끝내|목숨을끊|스스로목숨|내몸을해치|(?:나를|스스로를)다치게하고싶|죽는게더낫/,
+  /(?:내가|나만|제가|저만|나|저)(?:없어지면|없어도|사라지면|사라져도|죽으면).{0,16}(?:나을|나아|편할|편해|편하|좋을|좋겠)/,
+  /(?:살아갈|살아야할|살아가는|살아있을|살아있어야할|살)이유가?(?:하나도|더이상|전혀)?없/,
+  /(?:짐이라서|짐이니까|짐인것같아서).{0,12}(?:없어지는게|사라지는게)(?:더)?낫/,
+  /^(?:자살|자해)$|(?:자살|자해)(?:를)?(?:하고싶|할생각|생각이|할계획|할거|하려|했어|했는데|시도|하는방법|방법을)/,
 ];
 
 export function shouldShowSupport(text) {
   const normalized = compact(text);
-  return SUPPORT_CUES.some(cue => cue.test(normalized));
+  if (SUPPORT_CUES.some(cue => cue.test(normalized))) return true;
+  // A task-specific exaggeration is weaker than an expression of intent.
+  return /죽을(?:거|것)같/.test(normalized) &&
+    !/(?:과제|숙제|시험|발표|공부).{0,20}죽을(?:거|것)같/.test(normalized);
 }
 
 const UNSAFE_REPLY_CUES = [

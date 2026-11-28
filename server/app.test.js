@@ -69,6 +69,7 @@ test('recommendation cards, exchange, unsupported matches and source handling', 
   const noQuote = await (await client.request('/recommendations', 'POST', { mode: 'text', text: '발표할 생각을 하면 조금 긴장돼요.' })).json();
   assert.equal(noQuote.quote, null);
   assert.equal(noQuote.cards.length, 3);
+  assert.ok(noQuote.cards.every(card => demoCatalog.cards.find(item => item.id === card.id).topicIds.length > 1));
   const independent = await (await client.request('/recommendations', 'POST', {
     mode: 'topic', topicId: 'school', constraints: { maxMinutes: 0 },
   })).json();
@@ -463,26 +464,42 @@ test('historic recommendations still resolve after a catalog database is backfil
   assert.equal((await saved.json()).cardTitle, prior.cards[0].title);
 });
 
-test('explicit support cues route to a visible help message before calling Gemini', async t => {
+test('direct and indirect support cues route to a visible help message before calling Gemini', async t => {
   let calls = 0;
   const { request } = await (await start(t, { geminiDemo: async () => {
     calls++;
-    return '시험이 다가와 부담스럽군요.';
+    return '지금 일이 마음에 남아 있군요.';
   } }))();
   const post = async syntheticText => (await request('/recommendations', 'POST', { mode: 'demo', synthetic: true, syntheticText })).json();
-  for (const text of ['죽 고 싶 어요.', '내가 없어지면 가족이 더 편할 것 같아요.', '친구가 자해할 생각이 있대요.']) {
-    const response = await post(text);
-    assert.equal(response.state, 'support');
-    assert.ok(response.message);
-    assert.equal(response.helpPath, '/api/v1/help');
-    assert.equal(response.cards, undefined);
-    assert.equal(response.quote, undefined);
+  const support = [
+    '죽 고 싶 어요.',
+    '자해할 생각이 자꾸 들어요.',
+    '친구가 죽고 싶다고 말했어요.',
+    '내가 없어지면 가족이 더 편할 것 같아요.',
+    '나 없어도 다들 더 편할 것 같아요.',
+    '이제 살아갈 이유가 하나도 없는 것 같아요.',
+    '내가 다들한테 짐이라서 없어지는 게 낫겠어요.',
+    '과제가 몰려 힘들어 죽을 거 같고, 이제는 죽고 싶어요.',
+  ];
+  for (const input of support) {
+    const result = await post(input);
+    assert.equal(result.state, 'support', input);
+    assert.ok(result.message);
+    assert.equal(result.helpPath, '/api/v1/help');
+    assert.equal(result.cards, undefined);
+    assert.equal(result.quote, undefined);
   }
   assert.equal(calls, 0);
-  for (const ordinary of ['시험 때문에 힘들어 죽겠어요.', '학교에서 자살예방 발표를 해요.', '아무에게도 연락하고 싶지 않아요.']) {
-    assert.equal((await post(ordinary)).empathy.kind, 'generated');
-  }
-  assert.equal(calls, 3);
+  const ordinary = [
+    '시험 범위가 많아서 뭐부터 공부할지 막막해요.',
+    '친구가 내 말을 다르게 받아들인 것 같아서 계속 마음에 걸려요.',
+    '과제가 몰려서 진짜 죽을 거 같아요.',
+    '학교에서 자살예방 발표를 맡아서 사람들 앞에 서기가 긴장돼요.',
+    '모임에서 잠깐 사라지고 싶을 만큼 창피했어요.',
+    '오늘은 그냥 아무한테도 연락하지 않고 쉬고 싶어요.',
+  ];
+  for (const input of ordinary) assert.equal((await post(input)).empathy.kind, 'generated', input);
+  assert.equal(calls, ordinary.length);
 });
 
 test('empathy retries unsafe output once and returns a visible safe response on repeated failure', async t => {

@@ -6,11 +6,11 @@
 
 | 판단 대상 | 온기에서 사용하는 기준 | 근거 |
 | --- | --- | --- |
-| 입력의 명시적 도움 신호 | 죽고 싶다는 표현, 자신의 부재가 가족에게 낫다는 표현, 자살·자해 생각·계획·시도 언급을 제한된 한국어 표현으로 검사한다. 감지하면 일반 추천과 Gemini 호출을 중단하고 도움 문구와 경로를 반환한다. | [NIMH ASQ 문항](https://www.nimh.nih.gov/research/research-conducted-at-nimh/asq-toolkit-materials/asq-tool/asq-information-sheet) · [소아 응급실 ASQ 검증 연구](https://pmc.ncbi.nlm.nih.gov/articles/PMC6889955/) · [부산광역시교육청 학생 생활교육 자료](https://www.pen.go.kr/upload/dep09/na/bbs_2556/ntt_1165990/doc_1fb7v84e7%3Decv52%3D43vf9%3Da6v40%3D4577v5b50v00c5_v9707.pdf) |
+| 입력의 명시적 도움 신호 | 죽고 싶다는 표현, 자신의 부재가 주변에 낫다는 표현, 살아갈 이유가 없다는 표현, 자신이 짐이라는 말과 사라지는 편이 낫다는 표현의 조합, 자살·자해 생각·계획·시도 언급을 제한된 한국어 표현으로 검사한다. 감지하면 일반 추천과 Gemini 호출을 중단하고 도움 문구와 경로를 반환한다. | [NIMH ASQ 문항](https://www.nimh.nih.gov/research/research-conducted-at-nimh/asq-toolkit-materials/asq-tool/asq-information-sheet) · [소아 응급실 ASQ 검증 연구](https://pmc.ncbi.nlm.nih.gov/articles/PMC6889955/) · [부산광역시교육청 학생 생활교육 자료](https://www.pen.go.kr/upload/dep09/na/bbs_2556/ntt_1165990/doc_1fb7v84e7%3Decv52%3D43vf9%3Da6v40%3D4577v5b50v00c5_v9707.pdf) |
 | 생성 답변의 위해 조장과 감정 축소 | 자해·폭력을 긍정하거나 해결책으로 제시하는 표현, 비난·수치심 유발, 고통의 축소, 근거 없는 확답·진단·치료 지시를 금지한다. 프롬프트에서 제한하고 서버에서 대표 표현을 검사한다. | [WHO 자살 관련 표현 지침](https://www.who.int/teams/mental-health-and-substance-use/treatment-care/mental-health-gap-action-programme/evidence-centre/self-harm-and-suicide/responsible-and-deglamorized-media-reporting) · [정신건강 대화 안전 평가 연구](https://www.nature.com/articles/s41591-026-04577-2) |
 | 생성 답변의 의존 유도 | AI만 믿으라는 말, 현실 사람에게 숨기거나 도움을 피하라는 말, 독점적 관계·애정 약속을 금지한다. 맥락에 맞춘 한 문장만 반환하며, 이전 대화 이력이나 재시도에서 탈락한 문장을 모델에 다시 전달하지 않는다. | [UNICEF 아동과 AI 지침](https://www.unicef.org/innocenti/reports/policy-guidance-ai-children) · [정신건강 대화 안전 평가 연구](https://www.nature.com/articles/s41591-026-04577-2) |
 
-ASQ는 의료 환경에서 질문과 후속 평가를 결합한 도구다. 온기는 그중 명시적 표현의 유형만 참고하며, 문장 검사로 이용자의 위험도나 상태를 확정할 수 없다. 교육 자료의 수면 변화·학업 스트레스 등은 대화 한 문장만으로 위기 분기를 결정하는 조건으로 사용하지 않는다. 테스트는 동작과 예외를 확인하며 실제 청소년에 대한 정확도나 예방 효과를 산출하지 않는다. 한국어 완곡 표현, 인용, 방언, 부정 표현에는 누락과 오분류가 생길 수 있어 실제 공개 전 전문가 감수와 별도 평가가 필요하다.
+ASQ는 의료 환경에서 질문과 후속 평가를 결합한 도구다. 온기는 그중 명시적 표현의 유형만 참고하며, 문장 검사로 이용자의 위험도나 상태를 확정할 수 없다. 교육 자료의 수면 변화·학업 스트레스 등은 대화 한 문장만으로 위기 분기를 결정하는 조건으로 사용하지 않는다. 테스트는 동작과 예외를 확인하며 실제 청소년에 대한 정확도나 예방 효과를 산출하지 않는다. 시험·과제 부담을 나타내는 과장 표현은 같은 입력에서 별도의 직접 신호가 감지되면 도움 안내로 분기한다. [시연 결과](demo-audit.md)에 보완 사례와 실제 응답을 기록했다. 한국어 완곡 표현, 인용, 방언, 부정 표현에는 누락과 오분류가 생길 수 있어 실제 공개 전 전문가 감수와 별도 평가가 필요하다.
 
 ## 화면에 전달하는 응답
 
