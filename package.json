@@ -1,0 +1,14 @@
+{
+  "name": "ongi",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev": "node --env-file-if-exists=.env server/index.js --demo",
+    "start": "node --env-file-if-exists=.env server/index.js",
+    "test": "node --test",
+    "dev:gemini": "node --env-file-if-exists=.env server/index.js --gemini-demo"
+  }
+}
