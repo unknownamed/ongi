@@ -780,3 +780,28 @@ test('conversation still responds when the Gemini minute quota cannot reopen bef
   assert.equal(second.reply.kind, 'template');
   assert.equal(providerCalls, 1);
 });
+
+test('configured service Google sign-in rejects invalid tokens and protects owner routes', async t => {
+  const identity = {
+    clientId: 'integration-only.apps.googleusercontent.com',
+    async verify(token) {
+      if (token !== 'accepted-fixture-token') throw Error('invalid signature');
+      return 'verified-test-account';
+    },
+  };
+  const { request } = await (await start(t, { demo: false, catalog: serviceCatalog, identity }))();
+  assert.equal((await request('/records')).status, 401);
+  const rejected = await request('/auth/google', 'POST', { credential: 'invalid-token' });
+  assert.equal(rejected.status, 401);
+  assert.equal(rejected.headers.get('set-cookie'), null);
+  const login = await request('/auth/google', 'POST', { credential: 'accepted-fixture-token' });
+  assert.equal(login.status, 204);
+  const cookie = login.headers.get('set-cookie').split(';')[0];
+  assert.match(login.headers.get('set-cookie'), /HttpOnly.*SameSite=Strict.*Secure/);
+  const settings = await (await request('/bootstrap', 'GET', undefined, { cookie })).json();
+  assert.equal(settings.auth.signedIn, true);
+  assert.equal((await request('/records', 'GET', undefined, { cookie })).status, 200);
+  const logout = await request('/auth/logout', 'POST', undefined, { cookie });
+  assert.equal(logout.status, 204);
+  assert.match(logout.headers.get('set-cookie'), /Max-Age=0/);
+});

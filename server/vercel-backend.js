@@ -2,6 +2,7 @@ import { timingSafeEqual } from 'node:crypto';
 import { createOngiBackend } from './app.js';
 import { createGeminiDemo } from './empathy.js';
 import { createSecurity } from './security.js';
+import { googleIdentity } from './google-auth.js';
 import { openPostgres } from './postgres/db.js';
 import { postgresSettings } from './postgres/config.js';
 import { createPostgresStore } from './postgres/store.js';
@@ -31,6 +32,7 @@ export function openVercelBackend(env, defer, attachPool) {
     adminToken: settings.demo ? undefined : env.ONGI_ADMIN_TOKEN,
     externalStorage: createPostgresStore(pool, settings.scope, security, { closePool: true }),
     geminiDemo,
+    identity: googleIdentity(env.ONGI_GOOGLE_CLIENT_ID),
     // All deployed demo routes share the credential check below, regardless of URL rewriting.
     allowDemoRequest() {},
     queueFactory: options => createPostgresQueue(pool, settings.scope, security, options, defer),

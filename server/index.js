@@ -4,6 +4,8 @@ import { dirname } from 'node:path';
 import { createOngiServer } from './app.js';
 import { demoCatalog } from './catalog.js';
 import { createGeminiDemo } from './empathy.js';
+import { googleIdentity } from './google-auth.js';
+import { createStaticHandler } from './static.js';
 
 const gemini = process.argv.includes('--gemini-demo');
 const demo = gemini || process.argv.includes('--demo');
@@ -23,6 +25,8 @@ if (dbPath !== ':memory:') mkdirSync(dirname(dbPath), { recursive: true, mode: 0
 const server = createOngiServer({
   secret: env.ONGI_SECRET ?? randomBytes(32).toString('base64url'),
   database: dbPath,
+  staticHandler: createStaticHandler(),
+  identity: googleIdentity(env.ONGI_GOOGLE_CLIENT_ID),
   catalog,
   demo,
   geminiDemo: gemini ? createGeminiDemo({ key: env.GEMINI_API_KEY, model: env.GEMINI_MODEL }) : undefined,

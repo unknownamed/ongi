@@ -177,7 +177,7 @@ function safeSyntheticText(text) {
 }
 
 export function createOngiBackend({ secret, database, catalog, demo = false, geminiDemo, publicOrigin, adminToken,
-  externalStorage, queueFactory, allowDemoRequest = requireLocalDemo, secureCookies = !demo,
+  externalStorage, queueFactory, identity, allowDemoRequest = requireLocalDemo, secureCookies = !demo,
   geminiConcurrency = 3, geminiRequestsPerMinute = 15, geminiQueueSize = 50, geminiInlineMs = 850, geminiDeadlineMs = 300000 }) {
   if (typeof secret !== 'string' || Buffer.byteLength(secret) < 32) throw new Error('ONGI_SECRET must be at least 32 bytes');
   if (!demo && geminiDemo) throw new Error('Gemini demo cannot run in service mode');
@@ -216,28 +216,52 @@ export function createOngiBackend({ secret, database, catalog, demo = false, gem
   };
   const geminiQueue = geminiDemo && (queueFactory ? queueFactory(queueOptions) : createLocalQueue(queueOptions));
 
-  function readOwner(req) {
+  function readSession(req) {
     const cookie = (req.headers.cookie ?? '').split(';').map(part => part.trim())
       .find(part => part.startsWith(`${cookieName}=`));
-    const session = security.unpack('cookie', cookie?.slice(cookieName.length + 1));
-    return session ? security.sign('owner', session.id) : null;
+    return security.unpack('cookie', cookie?.slice(cookieName.length + 1));
+  }
+
+  function writeSession(res, session, ttl = SESSION_SECONDS) {
+    const token = session ? security.pack('cookie', session, ttl) : '';
+    res.setHeader('Set-Cookie', `${cookieName}=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${session ? ttl : 0}${secureCookies ? '; Secure' : ''}`);
+  }
+
+  async function googleLogin(req, res) {
+    if (!identity) notFound();
+    const body = await jsonBody(req);
+    allowedFields(body, ['credential']);
+    const credential = textField(body.credential, 6000, 'Google 인증 정보');
+    let subject;
+    try {
+      subject = await identity.verify(credential);
+    } catch {
+      throw new HttpError(401, 'INVALID_GOOGLE_CREDENTIAL', 'Google 로그인을 확인하지 못했어요. 다시 시도해 주세요.');
+    }
+    if (typeof subject !== 'string' || !subject || subject.length > 255) {
+      throw new HttpError(401, 'INVALID_GOOGLE_CREDENTIAL', 'Google 로그인을 확인하지 못했어요. 다시 시도해 주세요.');
+    }
+    writeSession(res, { id: 'google:' + security.sign('google-subject', subject), signedIn: true }, 7 * 86400);
+    return json(res, 204);
   }
 
   function requireOwner(req) {
-    const owner = readOwner(req);
-    if (!owner) throw new HttpError(401, 'SESSION_REQUIRED', '홈 정보를 다시 불러온 뒤 시도해 주세요.');
-    return owner;
+    const session = readSession(req);
+    if (!session) throw new HttpError(401, 'SESSION_REQUIRED', '홈 정보를 다시 불러온 뒤 시도해 주세요.');
+    if (!demo && identity && !session.signedIn) {
+      throw new HttpError(401, 'SIGN_IN_REQUIRED', 'Google로 로그인한 뒤 다시 시도해 주세요.');
+    }
+    return security.sign('owner', session.id);
   }
 
   async function bootstrap(req, res) {
     const { revision, data, topics } = await catalogSnapshot();
-    if (!readOwner(req)) {
-      const token = security.pack('cookie', { id: randomBytes(32).toString('base64url') }, SESSION_SECONDS);
-      res.setHeader('Set-Cookie', `${cookieName}=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${SESSION_SECONDS}${secureCookies ? '; Secure' : ''}`);
-    }
+    const session = readSession(req);
+    if (!session) writeSession(res, { id: randomBytes(32).toString('base64url') });
     json(res, 200, {
       topics: data.topics.map(({ id, label }) => ({ id, label })),
       limits: { text: TEXT_LIMIT, reflection: REFLECTION_LIMIT },
+      auth: { googleClientId: identity?.clientId ?? null, signedIn: session?.signedIn === true },
       privacy: { storesConcern: false, storesReflectionOnlyWhenSubmitted: true },
       demo: demo ? { geminiEnabled: Boolean(geminiDemo), scenarios: await Promise.all(scenarios.filter(s => topics.has(s.topicId)).map(async scenario => ({
         ...scenario, exampleCardId: (await recommendationContent.findCard(revision, scenario.exampleCardId))?.id ?? null,
@@ -555,6 +579,11 @@ export function createOngiBackend({ secret, database, catalog, demo = false, gem
         throw new HttpError(403, 'INVALID_ORIGIN', '허용되지 않은 출처의 요청이에요.');
       }
       if (method === 'GET' && path === '/healthz') return json(res, 200, { status: 'ok' });
+      if (method === 'POST' && path === `${PREFIX}/auth/google`) return await googleLogin(req, res);
+      if (method === 'POST' && path === `${PREFIX}/auth/logout`) {
+        writeSession(res, null);
+        return json(res, 204);
+      }
       if (method === 'GET' && path === `${PREFIX}/bootstrap`) return await bootstrap(req, res);
       if (method === 'GET' && path === `${PREFIX}/help`) return json(res, 200, publicHelp((await catalogSnapshot()).data.help));
       if (path.startsWith(`${PREFIX}/admin/`)) return await admin(req, res, path, searchParams);
@@ -650,7 +679,9 @@ function createLocalQueue(options) {
 
 export function createOngiServer(options) {
   const backend = createOngiBackend(options);
-  const server = createServer({ requestTimeout: 15000, headersTimeout: 10000 }, backend.handler);
+  const server = createServer({ requestTimeout: 15000, headersTimeout: 10000 }, (req, res) => {
+    if (!options.staticHandler?.(req, res)) return backend.handler(req, res);
+  });
   server.on('close', () => backend.close());
   return server;
 }
