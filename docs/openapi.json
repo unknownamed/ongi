@@ -1168,7 +1168,7 @@
     "/api/v1/conversation": {
       "post": {
         "summary": "대화 시작·이어가기·마음 정리·카드 추천",
-        "description": "bootstrap의 세션 쿠키가 필요하다. 다음 메시지에는 직전 대화 토큰을 보낸다. 보호된 시연만 synthetic: true로 Gemini를 사용할 수 있다.",
+        "description": "Google 로그인 세션이 필요하다. 다음 메시지에는 직전 대화 토큰을 보낸다. synthetic: true는 검토된 가상 입력 시연에만 사용한다.",
         "requestBody": {
           "required": true,
           "content": {

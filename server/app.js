@@ -177,7 +177,7 @@ function safeSyntheticText(text) {
 }
 
 export function createOngiBackend({ secret, database, catalog, demo = false, geminiDemo, publicOrigin, adminToken,
-  externalStorage, queueFactory, identity, allowDemoRequest = requireLocalDemo, secureCookies = !demo,
+  externalStorage, queueFactory, identity, requireGoogleLogin = false, allowDemoLogin = demo, allowDemoRequest = requireLocalDemo, secureCookies = !demo,
   geminiConcurrency = 3, geminiRequestsPerMinute = 15, geminiQueueSize = 50, geminiInlineMs = 850, geminiDeadlineMs = 300000 }) {
   if (typeof secret !== 'string' || Buffer.byteLength(secret) < 32) throw new Error('ONGI_SECRET must be at least 32 bytes');
   if (!demo && geminiDemo) throw new Error('Gemini demo cannot run in service mode');
@@ -248,7 +248,7 @@ export function createOngiBackend({ secret, database, catalog, demo = false, gem
   function requireOwner(req) {
     const session = readSession(req);
     if (!session) throw new HttpError(401, 'SESSION_REQUIRED', '홈 정보를 다시 불러온 뒤 시도해 주세요.');
-    if (!demo && identity && !session.signedIn) {
+    if ((requireGoogleLogin || (!demo && identity)) && !session.signedIn) {
       throw new HttpError(401, 'SIGN_IN_REQUIRED', 'Google로 로그인한 뒤 다시 시도해 주세요.');
     }
     return security.sign('owner', session.id);
@@ -263,7 +263,7 @@ export function createOngiBackend({ secret, database, catalog, demo = false, gem
       limits: { text: TEXT_LIMIT, reflection: REFLECTION_LIMIT },
       auth: { googleClientId: identity?.clientId ?? null, signedIn: session?.signedIn === true },
       privacy: { storesConcern: false, storesReflectionOnlyWhenSubmitted: true },
-      demo: demo ? { geminiEnabled: Boolean(geminiDemo), scenarios: await Promise.all(scenarios.filter(s => topics.has(s.topicId)).map(async scenario => ({
+      demo: demo ? { developerLogin: allowDemoLogin, geminiEnabled: Boolean(geminiDemo), scenarios: await Promise.all(scenarios.filter(s => topics.has(s.topicId)).map(async scenario => ({
         ...scenario, exampleCardId: (await recommendationContent.findCard(revision, scenario.exampleCardId))?.id ?? null,
       }))) } : null,
     });

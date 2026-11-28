@@ -175,9 +175,8 @@ test('Vercel backend runs the public contract and protects deployed demo routes'
     ONGI_SECRET: secret, ONGI_PUBLIC_ORIGIN: origin,
     ONGI_ADMIN_TOKEN: randomUUID().replaceAll('-', '') + 'test-administrator',
   };
-  const demoToken = randomUUID().replaceAll('-', '') + 'test-protected-preview';
   const publicBackends = [openVercelBackend(env), openVercelBackend(env)];
-  const demoBackend = openVercelBackend({ ...env, ONGI_DEPLOYMENT_MODE: 'demo', ONGI_DEMO_ACCESS_TOKEN: demoToken });
+  const demoBackend = openVercelBackend({ ...env, ONGI_DEPLOYMENT_MODE: 'demo' });
   t.after(async () => {
     await Promise.all([...publicBackends, demoBackend].map(backend => backend.close()));
     await clean(pool, [scope, namespace + ':demo']);
@@ -189,14 +188,13 @@ test('Vercel backend runs the public contract and protects deployed demo routes'
   const backends = await Promise.all(publicBackends.map(backend => client(t, backend)));
   const demo = await client(t, demoBackend);
   const unauthenticated = await demo('/api/v1/bootstrap');
-  assert.equal(unauthenticated.status, 401);
-  assert.match(unauthenticated.headers.get('www-authenticate'), /^Basic/);
-  const basic = 'Basic ' + Buffer.from('ongi:' + demoToken).toString('base64');
-  const access = await demo('/api/v1/bootstrap', null, 'GET', undefined, { authorization: basic });
-  assert.equal(access.status, 200);
-  assert.match(access.headers.get('set-cookie'), /; Secure/);
-  assert.equal((await demo('/api/v1/conversation', access.headers.get('set-cookie').split(';')[0], 'POST',
-    { action: 'message', text: '오늘 좀 답답해요.' })).status, 401);
+  assert.equal(unauthenticated.status, 200);
+  assert.match(unauthenticated.headers.get('set-cookie'), /; Secure/);
+  const anonymousCookie = unauthenticated.headers.get('set-cookie').split(';')[0];
+  const restricted = await demo('/api/v1/conversation', anonymousCookie, 'POST',
+    { action: 'message', text: '오늘 좀 답답해요.' });
+  assert.equal(restricted.status, 401);
+  assert.equal((await restricted.json()).error.code, 'SIGN_IN_REQUIRED');
 
   const admin = { authorization: 'Bearer ' + env.ONGI_ADMIN_TOKEN };
   const history = await backends[0]('/api/v1/admin/catalog/revisions', null, 'GET', undefined, admin);

@@ -14,9 +14,8 @@ Vercel 진입점은 `api/ongi.js`다. `vercel.json`은 기존 `/healthz`와 `/ap
 | `ONGI_DATABASE_NAMESPACE` | 환경별 고유 이름. 예를 들어 `ongi-preview`, `ongi-production`. 같은 배포 환경의 여러 함수는 같은 값을 사용한다. |
 | `ONGI_SECRET` | 32바이트 이상 서버 비밀값. 기존 기록이나 브라우저 세션을 유지하는 이관에서는 기존 값으로 설정한다. |
 | `ONGI_PUBLIC_ORIGIN` | 프론트와 API를 제공하는 HTTPS 출처. 생략할 경우 Vercel이 제공하는 `VERCEL_URL`을 사용한다. 커스텀 도메인이 있으면 명시한다. |
-| `ONGI_DEPLOYMENT_MODE` | 기본값 `service`. 보호된 성인 개발자 시연만 `demo`를 사용한다. DB 데이터도 모드별로 분리한다. |
+| `ONGI_DEPLOYMENT_MODE` | 기본값 `service`. 제공된 예시 카탈로그를 쓰면 `demo`를 사용한다. DB 데이터도 모드별로 분리한다. |
 | `ONGI_ADMIN_TOKEN` | 서비스 모드에서 운영자 API를 사용하는 경우에만 설정한다. |
-| `ONGI_DEMO_ACCESS_TOKEN` | 배포된 시연에 필요하다. 32바이트 이상 무작위 값의 base64url 표현을 사용한다. 브라우저에서 사용자 이름 `ongi`와 이 값으로 인증한다. |
 | `GEMINI_API_KEY` | 인증된 성인 개발자 시연에서 Gemini를 켜는 경우에만 시연 환경에 설정한다. |
 | `GEMINI_MAX_CONCURRENT`, `GEMINI_REQUESTS_PER_MINUTE` | 여러 인스턴스가 공유하는 기본 동시 호출 3건, 분당 15건을 조정한다. 같은 DB와 네임스페이스를 사용하는 인스턴스에서는 동일하게 설정한다. 동일한 Gemini 프로젝트 한도를 공유해야 하는 시연 배포는 같은 네임스페이스를 사용한다. |
 
@@ -32,6 +31,10 @@ npm run db:migrate
 ```sh
 npm run db:migrate -- --from-sqlite /경로/ongi.sqlite
 ```
+
+## 로그인과 개인 기록
+
+Vercel 배포는 `demo` 카탈로그를 사용하더라도 Google ID 토큰을 확인하고 Google 로그인 세션에 한해 개인 데이터 API를 제공한다. 로그인 화면에 필요한 bootstrap과 도움말 경로만 비로그인 접근을 허용한다.
 
 ## 공유 대기열
 

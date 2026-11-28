@@ -1,4 +1,3 @@
-import { timingSafeEqual } from 'node:crypto';
 import { createOngiBackend } from './app.js';
 import { createGeminiDemo } from './empathy.js';
 import { createSecurity } from './security.js';
@@ -16,12 +15,6 @@ export function openVercelBackend(env, defer, attachPool) {
   }
 
   const security = createSecurity(settings.secret);
-  let demoAuthorization;
-  if (settings.demo) {
-    const password = env.ONGI_DEMO_ACCESS_TOKEN;
-    if (!/^[\w-]{43,}$/.test(password ?? '')) throw new Error('Protected demo mode needs ONGI_DEMO_ACCESS_TOKEN');
-    demoAuthorization = Buffer.from(security.sign('remote-demo', 'Basic ' + Buffer.from(`ongi:${password}`).toString('base64')));
-  }
   const geminiDemo = settings.demo && env.GEMINI_API_KEY
     ? createGeminiDemo({ key: env.GEMINI_API_KEY, model: env.GEMINI_MODEL })
     : undefined;
@@ -33,7 +26,8 @@ export function openVercelBackend(env, defer, attachPool) {
     externalStorage: createPostgresStore(pool, settings.scope, security, { closePool: true }),
     geminiDemo,
     identity: googleIdentity(env.ONGI_GOOGLE_CLIENT_ID),
-    // All deployed demo routes share the credential check below, regardless of URL rewriting.
+    requireGoogleLogin: true,
+    allowDemoLogin: false,
     allowDemoRequest() {},
     queueFactory: options => createPostgresQueue(pool, settings.scope, security, options, defer),
     geminiConcurrency: Number(env.GEMINI_MAX_CONCURRENT ?? 3),
@@ -45,19 +39,6 @@ export function openVercelBackend(env, defer, attachPool) {
 
   return {
     close: backend.close,
-    async handler(req, res) {
-      if (demoAuthorization) {
-        const authorization = typeof req.headers.authorization === 'string' ? req.headers.authorization : '';
-        const provided = Buffer.from(security.sign('remote-demo', authorization));
-        if (!timingSafeEqual(demoAuthorization, provided)) {
-          res.statusCode = 401;
-          res.setHeader('WWW-Authenticate', 'Basic realm="Ongi private demo", charset="UTF-8"');
-          res.setHeader('Content-Type', 'application/json; charset=utf-8');
-          res.setHeader('Cache-Control', 'no-store');
-          return res.end(JSON.stringify({ error: { code: 'DEMO_AUTH_REQUIRED', message: '시연 인증이 필요해요.' } }));
-        }
-      }
-      return backend.handler(req, res);
-    },
+    handler: backend.handler,
   };
 }
