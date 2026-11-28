@@ -4,9 +4,10 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createOngiServer } from './app.js';
-import { demoCatalog } from './catalog.js';
+import { demoCatalog, scenarios } from './catalog.js';
 import { createGeminiDemo } from './empathy.js';
 import { summarizeRecords } from './record-summary.js';
 
@@ -44,7 +45,7 @@ test('recommendation cards, exchange, unsupported matches and source handling', 
   assert.equal(fetched.status, 200);
   assert.equal(first.state, 'ready');
   assert.equal(first.empathy.kind, 'template');
-  assert.equal(first.quote, null);
+  assert.match(first.quote.sourceLabel, /도덕경/);
   assert.equal(first.cards.length, 3);
   assert.equal(new Set(first.cards.map(card => card.category)).size, 3);
   const detail = await (await client.request('/cards/' + first.cards[0].id)).json();
@@ -61,10 +62,61 @@ test('recommendation cards, exchange, unsupported matches and source handling', 
   assert.ok(limited.cards.every(card => card.minutes <= 1));
   const limitedExchange = await (await client.request('/recommendations', 'POST',
     { mode: 'reroll', recommendationToken: limited.recommendationToken })).json();
-  assert.equal(limitedExchange.state, 'no_cards');
+  if (limitedExchange.state === 'ready') {
+    assert.ok(limitedExchange.cards.every(card => card.minutes <= 1 && !limited.cards.some(other => other.id === card.id)));
+  }
+  const noQuote = await (await client.request('/recommendations', 'POST', { mode: 'text', text: '발표할 생각을 하면 조금 긴장돼요.' })).json();
+  assert.equal(noQuote.quote, null);
+  assert.equal(noQuote.cards.length, 3);
+  const independent = await (await client.request('/recommendations', 'POST', {
+    mode: 'topic', topicId: 'school', constraints: { maxMinutes: 0 },
+  })).json();
+  assert.equal(independent.state, 'no_cards');
+  assert.match(independent.quote.sourceLabel, /도덕경/);
+  assert.equal(independent.empathy.kind, 'template');
   const none = await (await start(t, { catalog: { ...demoCatalog, cards: demoCatalog.cards.slice(0, 2) } }))();
   const empty = await (await none.request('/recommendations', 'POST', { mode: 'browse' })).json();
   assert.equal(empty.state, 'no_cards');
+});
+
+function providerReply(result) {
+  return Response.json({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify(result) }] } }] });
+}
+
+test('the Gemini adapter rejects cards, quotes, multi-sentence replies and directions', async () => {
+  let result;
+  const generate = createGeminiDemo({ key: 'fake-key', fetchImpl: async () => providerReply(result) });
+  for (result of [
+    { empathy: '마음이 쓰였겠어요.', cards: ['x'] },
+    { empathy: '마음이 쓰였겠어요.', quote: '테스트 인용문' },
+    { empathy: '마음이 쓰였겠어요. 이제 괜찮아요.' },
+    { empathy: '마음이 쓰인다면 산책을 해 보세요.' },
+    { empathy: '제가 힘들고 마음이 쓰였겠어요.' },
+  ]) {
+    await assert.rejects(generate('가상의 고민이에요.'), /usable empathy sentence/);
+  }
+  result = { empathy: '친구가 내 말을 다르게 이해한 것 같아 마음이 쓰였겠어요.' };
+  assert.equal(await generate('가상의 고민이에요.'), '친구가 말을 다르게 이해한 것 같아 마음이 쓰였겠어요.');
+});
+
+test('fictional school, friendship, family and low-energy flows select their own card and quote', async t => {
+  const { request, bootstrap } = await (await start(t, { geminiDemo: async () => '그 일이 계속 마음에 남아 있군요.' }))();
+  assert.equal((await bootstrap.json()).demo.scenarios.length, scenarios.length);
+  for (const scenario of scenarios) {
+    const response = await request('/recommendations', 'POST', { mode: 'demo', scenarioId: scenario.id, synthetic: true });
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.equal(result.empathy.kind, 'generated');
+    assert.ok(result.quote.sourceUrl.startsWith('https://'));
+    assert.ok(result.cards.every(card => card.id.startsWith(scenario.topicId + '-')));
+    const chosen = result.cards.find(card => card.id === scenario.exampleCardId);
+    assert.ok(chosen, scenario.id);
+    assert.ok((await (await request('/cards/' + chosen.id)).json()).stopInstruction);
+    const payload = { cardId: chosen.id, recommendationToken: result.recommendationToken };
+    assert.equal((await request('/selections', 'POST', payload)).status, 204);
+    assert.equal((await request('/records', 'POST', { ...payload, requestId: crypto.randomUUID(), outcome: 'partial' })).status, 201);
+  }
+  assert.equal((await (await request('/records')).json()).items.length, scenarios.length);
 });
 
 test('only synthetic demo input reaches Gemini and explicit help requests bypass it', async t => {
@@ -76,7 +128,10 @@ test('only synthetic demo input reaches Gemini and explicit help requests bypass
       outbound.push(body.contents[0].parts[0].text);
       assert.equal(options.headers['x-goog-api-key'], 'fake-key');
       assert.equal(url, 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent');
-      return Response.json({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: '공부에 집중하기 어려워 답답하게 느껴질 수 있겠어요.' }] } }] });
+      assert.deepEqual(Object.keys(body.generationConfig.responseJsonSchema.properties), ['empathy']);
+    assert.equal(body.generationConfig.responseMimeType, 'application/json');
+    assert.equal(body.tools, undefined);
+    return providerReply({ empathy: '공부에 집중하기 어려워 답답하게 느껴질 수 있겠어요.' });
     },
   });
   const { request } = await (await start(t, { geminiDemo }))();
@@ -259,7 +314,7 @@ test('service mode uses only approved content and has no Gemini demo route', asy
   assert.equal(settings.demo, null);
   assert.match(bootstrap.headers.get('set-cookie'), /^__Host-ongi_session=.*; Secure$/);
   const normal = await (await request('/recommendations', 'POST', { mode:'topic', topicId:'school' })).json();
-  assert.deepEqual(normal.cards.map(card => card.id), ['window','tidy','note']);
+  assert.deepEqual(normal.cards.map(card => card.id), ['school-first-step','school-clear-desk','school-rest-eyes']);
   assert.equal(normal.quote.sourceLabel, '테스트 출처');
   assert.equal((await request('/cards/water')).status, 404);
   assert.equal((await request('/recommendations', 'POST', { mode:'demo', synthetic:true, scenarioId:'school-focus' })).status, 404);
@@ -360,4 +415,49 @@ test('an already-published catalog survives restart and demo content cannot repl
   await stop();
   const reopened = await boot(options);
   assert.equal((await (await reopened('/help')).json()).title, catalog.help.title);
+});
+
+
+test('historic recommendations still resolve after a catalog database is backfilled', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'ongi-content-migration-'));
+  const database = join(dir, 'ongi.sqlite');
+  const secret = 'test-secret-more-than-thirty-two-bytes';
+  const oldCatalog = { ...demoCatalog, cards: demoCatalog.cards.filter(card => card.topicIds.length > 1), quotes: [] };
+  let server;
+  const close = async () => {
+    if (server?.listening) await new Promise(resolve => server.close(resolve));
+  };
+  t.after(async () => { await close(); rmSync(dir, { recursive: true, force: true }); });
+  async function boot(catalog) {
+    server = createOngiServer({ secret, database, catalog, demo: true });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    return `http://127.0.0.1:${server.address().port}/api/v1`;
+  }
+  const oldUrl = await boot(oldCatalog);
+  const session = await fetch(oldUrl + '/bootstrap');
+  const headers = { cookie: session.headers.get('set-cookie').split(';')[0], 'content-type': 'application/json' };
+  const oldResponse = await fetch(oldUrl + '/recommendations', {
+    method: 'POST', headers, body: JSON.stringify({ mode: 'topic', topicId: 'school' }),
+  });
+  const prior = await oldResponse.json();
+  assert.equal(prior.quote, null);
+  await close();
+  const oldDb = new DatabaseSync(database);
+  oldDb.exec('DROP TABLE demo_action_cards; DROP TABLE demo_quotes; DROP TABLE demo_recommendation_content_revisions;');
+  oldDb.close();
+
+  const url = await boot(demoCatalog);
+  const newResponse = await fetch(url + '/recommendations', {
+    method: 'POST', headers, body: JSON.stringify({ mode: 'topic', topicId: 'school' }),
+  });
+  const current = await newResponse.json();
+  assert.equal(current.cards[0].id, 'school-first-step');
+  assert.match(current.quote.sourceLabel, /도덕경/);
+  const saved = await fetch(url + '/records', {
+    method: 'POST', headers, body: JSON.stringify({ cardId: prior.cards[0].id, requestId: crypto.randomUUID(),
+      recommendationToken: prior.recommendationToken, outcome: 'partial' }),
+  });
+  assert.equal(saved.status, 201);
+  assert.equal((await saved.json()).cardTitle, prior.cards[0].title);
 });

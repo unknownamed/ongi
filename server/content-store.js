@@ -1,3 +1,5 @@
+import { createRecommendationContent } from './recommendation-content.js';
+
 export function createContentStore(db, seed, demo) {
   const revisions = demo ? 'demo_catalog_revisions' : 'catalog_revisions';
   const auditTable = demo ? 'demo_recommendation_audit' : 'recommendation_audit';
@@ -24,7 +26,6 @@ export function createContentStore(db, seed, demo) {
     CREATE INDEX IF NOT EXISTS ${auditTable}_time ON ${auditTable}(occurred_at);
   `);
   const insertSeed = db.prepare(`INSERT OR IGNORE INTO ${revisions} VALUES (1, 1, ?, ?, ?)`);
-  insertSeed.run(new Date().toISOString(), '초기 카탈로그', JSON.stringify(seed));
   const latest = db.prepare(`SELECT * FROM ${revisions} ORDER BY revision DESC LIMIT 1`);
   const published = db.prepare(`SELECT * FROM ${revisions} WHERE published = 1 ORDER BY revision DESC LIMIT 1`);
   const publishedID = db.prepare(`SELECT MAX(revision) AS id FROM ${revisions} WHERE published = 1`);
@@ -36,6 +37,30 @@ export function createContentStore(db, seed, demo) {
     WHERE revision = (SELECT MAX(revision) FROM ${revisions}) AND revision = ?
     RETURNING *
   `);
+  const recommendation = createRecommendationContent(db, demo);
+  function transaction(edit) {
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const result = edit();
+      db.exec('COMMIT');
+      return result;
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+  transaction(() => {
+    const seedJson = JSON.stringify(seed);
+    insertSeed.run(new Date().toISOString(), '초기 카탈로그', seedJson);
+    const current = published.get();
+    if (demo && current.catalog !== seedJson) {
+      append.get(1, new Date().toISOString(), '기본 시연 콘텐츠 갱신', seedJson, latest.get().revision);
+    }
+    const publishedRevisions = db.prepare(`SELECT revision FROM ${revisions} WHERE published = 1`);
+    for (const { revision } of publishedRevisions.iterate()) {
+      if (!recommendation.isIndexed(revision)) recommendation.index(revision, JSON.parse(version.get(revision).catalog));
+    }
+  });
   const addAudit = db.prepare(`
     INSERT INTO ${auditTable}
     (id, occurred_at, topic_id, mode, catalog_revision, card_ids, max_minutes, indoors_only, easy_only)
@@ -56,13 +81,17 @@ export function createContentStore(db, seed, demo) {
     ({ revision, published: Boolean(published), createdAt: created_at, note });
   const detail = row => row ? { ...describe(row), catalog: JSON.parse(row.catalog) } : null;
   return {
+    recommendation,
     latest: () => detail(latest.get()),
     published: () => detail(published.get()),
     publishedID: () => publishedID.get().id,
     revision: id => detail(version.get(id)),
     history: before => history.all(before).map(describe),
-    write: ({ baseRevision, publish, note, catalog }) =>
-      detail(append.get(Number(publish), new Date().toISOString(), note, JSON.stringify(catalog), baseRevision)),
+    write: ({ baseRevision, publish, note, catalog }) => transaction(() => {
+      const row = append.get(Number(publish), new Date().toISOString(), note, JSON.stringify(catalog), baseRevision);
+      if (row && publish) recommendation.index(row.revision, catalog);
+      return detail(row);
+    }),
     addAudit({ id, mode, topicId, catalogRevision, cardIds, maxMinutes, indoorsOnly, easyOnly }) {
       const now = Date.now();
       if (now >= nextPurge) {

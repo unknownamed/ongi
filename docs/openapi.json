@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "온기 PC 웹 API",
-    "version": "1.1.0",
+    "version": "1.2.0",
     "description": "PC 화면에 연결하는 공용 규격. Gemini 호출은 가상 데이터 전용 로컬 시연 모드에서만 가능하다."
   },
   "servers": [
@@ -1256,6 +1256,21 @@
                         },
                         "text": {
                           "type": "string"
+                        },
+                        "persona": {
+                          "type": "string",
+                          "description": "성인 시연에 표시할 가상 인물과 상황"
+                        },
+                        "exampleCardId": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "pattern": "^[a-z][a-z0-9-]{0,39}$"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
                         }
                       },
                       "required": [
@@ -1346,24 +1361,7 @@
               "empathy": {
                 "anyOf": [
                   {
-                    "type": "object",
-                    "properties": {
-                      "kind": {
-                        "type": "string",
-                        "enum": [
-                          "template",
-                          "generated"
-                        ]
-                      },
-                      "text": {
-                        "type": "string"
-                      }
-                    },
-                    "required": [
-                      "kind",
-                      "text"
-                    ],
-                    "additionalProperties": false
+                    "$ref": "#/components/schemas/Empathy"
                   },
                   {
                     "type": "null"
@@ -1373,26 +1371,7 @@
               "quote": {
                 "anyOf": [
                   {
-                    "type": "object",
-                    "properties": {
-                      "text": {
-                        "type": "string"
-                      },
-                      "sourceLabel": {
-                        "type": "string"
-                      },
-                      "sourceUrl": {
-                        "type": "string",
-                        "format": "uri",
-                        "pattern": "^https://"
-                      }
-                    },
-                    "required": [
-                      "text",
-                      "sourceLabel",
-                      "sourceUrl"
-                    ],
-                    "additionalProperties": false
+                    "$ref": "#/components/schemas/Quote"
                   },
                   {
                     "type": "null"
@@ -1446,6 +1425,26 @@
               },
               "message": {
                 "type": "string"
+              },
+              "empathy": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/Empathy"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "quote": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/Quote"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             },
             "required": [
@@ -2119,6 +2118,48 @@
           "maxMinutes",
           "indoorsOnly",
           "easyOnly"
+        ],
+        "additionalProperties": false
+      },
+      "Empathy": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "template",
+              "generated"
+            ]
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "text"
+        ],
+        "additionalProperties": false
+      },
+      "Quote": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "sourceLabel": {
+            "type": "string"
+          },
+          "sourceUrl": {
+            "type": "string",
+            "format": "uri",
+            "pattern": "^https://"
+          }
+        },
+        "required": [
+          "text",
+          "sourceLabel",
+          "sourceUrl"
         ],
         "additionalProperties": false
       }

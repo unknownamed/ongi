@@ -108,30 +108,15 @@ function explainedContext(text) {
   const topicMatches = [
     ['friends', /친구|교우/], ['school', /학교|시험|공부|수업|과제/], ['family', /가족|부모님|동생/],
   ].filter(([, terms]) => terms.test(normalized));
-  const timeLimits = [...normalized.matchAll(/(\d{1,3})\s*분\s*(?:이내|이하|미만|밖에|정도만|만\s*있)/g)]
+  const timeLimits = [...normalized.matchAll(/(\d{1,3})\s*분\s*(?:이내|이하|미만|밖에|정도만|만\s*(?:있|쓸|가능|할\s*수))/g)]
     .map(match => Math.max(0, Number(match[1]) - Number(match[0].endsWith('미만'))));
   return {
-    topicId: topicMatches.length === 1 ? topicMatches[0][0] : null,
+    topicId: topicMatches.length === 1 ? topicMatches[0][0] :
+      topicMatches.length === 0 && /마음이\s*복잡|기분이\s*복잡|기운이\s*없/.test(normalized) ? 'feelings' : null,
     maxMinutes: timeLimits.length ? Math.min(...timeLimits) : null,
-    indoorsOnly: /실내에서만|밖에\s*나갈\s*수\s*없|실외는\s*어려/.test(normalized),
-    easyOnly: /쉬운\s*(?:것|걸|행동)|간단한\s*(?:것|걸|행동)|어려운\s*(?:건|것은)\s*못/.test(normalized),
+    indoorsOnly: /실내에서|밖에\s*나갈\s*수\s*없|실외는\s*어려/.test(normalized),
+    easyOnly: /쉬운\s*(?:것|걸|행동)|(?:간단한|가벼운)\s*(?:것|걸|행동|게)|쉬운\s*게|어려운\s*(?:건|것은)\s*못/.test(normalized),
   };
-}
-
-function selectCards(cards, { topicId, maxMinutes, indoorsOnly, easyOnly }, excluded) {
-  const categories = new Set();
-  const choices = [];
-  for (const card of cards) {
-    if (excluded.includes(card.id) || categories.has(card.category) ||
-        (topicId && !card.topicIds.includes(topicId)) ||
-        (maxMinutes !== null && card.minutes > maxMinutes) ||
-        (easyOnly && card.difficulty !== 'easy') ||
-        (indoorsOnly && !['실내', '어디서나'].includes(card.location))) continue;
-    categories.add(card.category);
-    choices.push(publicCard(card));
-    if (choices.length === 3) return choices;
-  }
-  return [];
 }
 
 function safeSyntheticText(text) {
@@ -165,12 +150,12 @@ export function createOngiServer({ secret, database, catalog, demo = false, gemi
       const snapshot = storage.content.published();
       const data = validateCatalog(snapshot.catalog, demo);
       cached = { revision: snapshot.revision, data,
-        topics: new Map(data.topics.map(topic => [topic.id, topic])),
-        cards: new Map(data.cards.map(card => [card.id, card])) };
+        topics: new Map(data.topics.map(topic => [topic.id, topic])) };
     }
     return cached;
   }
 
+  const recommendationContent = storage.content.recommendation;
   const cookieName = demo ? 'ongi_demo_session' : '__Host-ongi_session';
   const geminiQueue = geminiDemo && createGeminiQueue({
     generate: geminiDemo, concurrency: geminiConcurrency, requestsPerMinute: geminiRequestsPerMinute,
@@ -191,7 +176,7 @@ export function createOngiServer({ secret, database, catalog, demo = false, gemi
   }
 
   function bootstrap(req, res) {
-    const { data, topics } = catalogSnapshot();
+    const { revision, data, topics } = catalogSnapshot();
     if (!readOwner(req)) {
       const token = security.pack('cookie', { id: randomBytes(32).toString('base64url') }, SESSION_SECONDS);
       res.setHeader('Set-Cookie', `${cookieName}=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${SESSION_SECONDS}${demo ? '' : '; Secure'}`);
@@ -200,7 +185,9 @@ export function createOngiServer({ secret, database, catalog, demo = false, gemi
       topics: data.topics.map(({ id, label }) => ({ id, label })),
       limits: { text: TEXT_LIMIT, reflection: REFLECTION_LIMIT },
       privacy: { storesConcern: false, storesReflectionOnlyWhenSubmitted: true },
-      demo: demo ? { geminiEnabled: Boolean(geminiDemo), scenarios: scenarios.filter(s => topics.has(s.topicId)) } : null,
+      demo: demo ? { geminiEnabled: Boolean(geminiDemo), scenarios: scenarios.filter(s => topics.has(s.topicId)).map(scenario => ({
+        ...scenario, exampleCardId: recommendationContent.findCard(revision, scenario.exampleCardId)?.id ?? null,
+      })) } : null,
     });
   }
 
@@ -217,7 +204,7 @@ export function createOngiServer({ secret, database, catalog, demo = false, gemi
     const mode = body.mode;
     if (typeof mode !== 'string' || !Object.hasOwn(REQUEST_FIELDS, mode)) invalid('추천 방식을 선택해 주세요.');
     allowedFields(body, REQUEST_FIELDS[mode]);
-    const { revision, data, topics } = catalogSnapshot();
+    const { revision, topics } = catalogSnapshot();
     let topicId = null;
     let empathy = null;
     let rawText = null;
@@ -284,14 +271,14 @@ export function createOngiServer({ secret, database, catalog, demo = false, gemi
       easyOnly ||= context.easyOnly;
       if (mode === 'text' && topicId) empathy.text = topics.get(topicId).empathy;
     }
-    const choices = selectCards(data.cards, { topicId, maxMinutes, indoorsOnly, easyOnly }, excluded);
-    if (!choices.length) {
-      return json(res, 200, { state: 'no_cards', message: '지금 맞는 카드를 찾지 못했어요. 다른 주제를 골라볼까요?' });
-    }
+    const constraints = { topicId, maxMinutes, indoorsOnly, easyOnly };
+    const choices = recommendationContent.findCards(revision, constraints, excluded).map(publicCard);
+    const quote = ['text', 'topic', 'demo'].includes(mode) ? recommendationContent.findQuote(revision, topicId) : null;
     const ready = empathy => {
-      const approved = empathy && (data.quotes.find(item => item.approved && item.topicIds?.includes(topicId)) ??
-        data.quotes.find(item => item.approved && !item.topicIds?.length));
-      const quote = approved ? { text: approved.text, sourceLabel: approved.sourceLabel, sourceUrl: approved.sourceUrl } : null;
+      if (!choices.length) {
+        const result = { state: 'no_cards', message: '지금 맞는 카드를 찾지 못했어요. 다른 주제를 골라볼까요?' };
+        return empathy ? { ...result, empathy, quote } : result;
+      }
       const cardIds = choices.map(card => card.id);
       const auditId = randomUUID();
       storage.content.addAudit({ id: auditId, mode, topicId, catalogRevision: revision, cardIds, maxMinutes, indoorsOnly, easyOnly });
@@ -351,8 +338,7 @@ export function createOngiServer({ secret, database, catalog, demo = false, gemi
     if (prior?.conflict) throw conflict();
     if (prior) return json(res, 200, prior.record);
     const recommendation = readRecommendation(body.recommendationToken, owner);
-    const original = recommendation.revision ? storage.content.revision(recommendation.revision) : null;
-    const card = original?.catalog.cards.find(item => item.id === body.cardId) ?? catalogSnapshot().cards.get(body.cardId);
+    const card = recommendationContent.findCard(recommendation.revision ?? catalogSnapshot().revision, body.cardId);
     if (!card || !recommendation.cardIds.includes(card.id)) invalid('추천에 포함된 행동카드를 선택해 주세요.');
     const result = storage.create(owner, requestId, fingerprint, {
       cardId: card.id, cardTitle: card.title, outcome: body.outcome, reflection,
@@ -454,7 +440,7 @@ export function createOngiServer({ secret, database, catalog, demo = false, gemi
       }
       const cardMatch = /^\/api\/v1\/cards\/([a-z][a-z0-9-]{0,39})$/.exec(path);
       if (method === 'GET' && cardMatch) {
-        const card = catalogSnapshot().cards.get(cardMatch[1]);
+        const card = recommendationContent.findCard(catalogSnapshot().revision, cardMatch[1]);
         if (!card) notFound();
         return json(res, 200, publicCard(card));
       }

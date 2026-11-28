@@ -1,6 +1,18 @@
+import { demoQuotes, demoTopicCards } from './data/demo-content.js';
+
 export const scenarios = [
-  { id: 'school-focus', topicId: 'school', text: '요즘 공부에 집중하기가 어려워요. 자꾸 다른 생각이 나요.' },
-  { id: 'friend-misunderstanding', topicId: 'friends', text: '친구와 말이 엇갈린 일이 계속 떠올라요.' },
+  { id: 'school-focus', topicId: 'school', persona: '고등학교 1학년 · 시험과 과제',
+    text: '시험 준비도 해야 하는데 과제가 여러 개라서 뭐부터 할지 막막해요. 지금은 실내에서 2분만 쓸 수 있는데 뭐부터 하면 좋을까요?',
+    exampleCardId: 'school-first-step' },
+  { id: 'friend-misunderstanding', topicId: 'friends', persona: '중학교 2학년 · 친구와 오해',
+    text: '친구가 내 말을 다르게 이해한 것 같아요. 지금 연락하고 싶지는 않은데 계속 생각나요. 1분만 쓸 수 있어요.',
+    exampleCardId: 'friends-draft' },
+  { id: 'family-disagreement', topicId: 'family', persona: '고등학교 2학년 · 가족과 다른 의견',
+    text: '가족하고 진로 얘기를 했는데 내 생각을 다 말하지 못해 답답해요. 방에서 2분 정도 혼자 있고 싶어요.',
+    exampleCardId: 'family-own-words' },
+  { id: 'feelings-low-energy', topicId: 'feelings', persona: '중학교 1학년 · 복잡한 기분',
+    text: '딱히 큰일은 없었는데 기분이 복잡하고 기운이 없어요. 지금 1분 이내로 할 수 있는 쉬운 게 있을까요?',
+    exampleCardId: 'feelings-word' },
 ];
 
 const topics = [
@@ -22,14 +34,14 @@ const definitions = [
 
 export const demoCatalog = {
   topics,
-  cards: definitions.map(([id, title, category, categoryLabel, minutes, location, description, easierAlternative]) => ({
+  cards: [...demoTopicCards, ...definitions.map(([id, title, category, categoryLabel, minutes, location, description, easierAlternative]) => ({
     id, title, category, categoryLabel, minutes, location, description, easierAlternative,
     stopInstruction: '그만두고 싶으면 언제든 멈춰도 괜찮아요.',
     topicIds,
     difficulty: 'easy',
     approved: false,
-  })),
-  quotes: [],
+  }))],
+  quotes: demoQuotes,
   help: {
     title: '지금 도움이 필요한가요?',
     message: '말을 어떻게 꺼낼지 몰라도 괜찮아요.',
