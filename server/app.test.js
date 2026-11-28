@@ -541,3 +541,77 @@ test('empathy retries unsafe output once and returns a visible safe response on 
   assert.deepEqual((await post()).empathy, { kind: 'template', text: safetyEmpathy });
   assert.equal(sent.length, 5);
 });
+
+test('temporary Gemini errors retry once and keep a usable result during repeated failures', async t => {
+  let upstream = [];
+  let calls = 0;
+  const generate = createGeminiDemo({ key: 'fake-key', fetchImpl: async () => {
+    calls++;
+    return upstream.shift();
+  } });
+  const { request } = await (await start(t, { geminiDemo: generate, geminiInlineMs: 30 }))();
+  const input = { mode: 'demo', synthetic: true, scenarioId: 'friend-misunderstanding' };
+  const post = async () => {
+    const pending = await request('/recommendations', 'POST', input);
+    assert.equal(pending.status, 202);
+    return (await pollJob(request, pending)).json();
+  };
+  upstream = [new Response(null, { status: 503 }), providerReply({ empathy: '친구와의 일이 계속 마음에 남는군요.' })];
+  assert.equal((await post()).empathy.kind, 'generated');
+  assert.equal(calls, 2);
+  upstream = [new Response(null, { status: 503 }), new Response(null, { status: 503 })];
+  const unavailable = await post();
+  assert.equal(unavailable.empathy.kind, 'template');
+  assert.equal(unavailable.cards.length, 3);
+  assert.equal(calls, 4);
+  upstream = [new Response(null, { status: 401 })];
+  const permanent = await request('/recommendations', 'POST', input);
+  assert.equal(permanent.status, 503);
+  assert.equal(calls, 5);
+});
+
+test('card exchanges exhaust distinct sets while keeping time and rest preferences', async t => {
+  const { request } = await (await start(t))();
+  const first = await request('/recommendations', 'POST', {
+    mode: 'text', text: '오늘은 아무한테도 연락하고 싶지 않고 쉬고 싶어요. 실내에서 1분 이내면 좋아요.',
+  });
+  let result = await first.json();
+  const seen = new Set();
+  let rounds = 0;
+  while (result.state === 'ready' && rounds < 10) {
+    rounds++;
+    assert.equal(new Set(result.cards.map(card => card.category)).size, 3);
+    for (const card of result.cards) {
+      assert.ok(!seen.has(card.id));
+      assert.ok(['rest', 'sense', 'interest', 'notice'].includes(card.category));
+      assert.ok(card.minutes <= 1 && ['실내', '어디서나'].includes(card.location));
+      seen.add(card.id);
+    }
+    result = await (await request('/recommendations', 'POST', {
+      mode: 'reroll', recommendationToken: result.recommendationToken,
+    })).json();
+  }
+  assert.ok(rounds >= 2);
+  assert.equal(result.state, 'no_cards');
+});
+
+test('standalone action constraints stay in card filtering and out of the Gemini prompt', async t => {
+  const outbound = [];
+  const generate = createGeminiDemo({ key: 'fake-key', fetchImpl: async (_url, opts) => {
+    outbound.push(JSON.parse(opts.body).contents[0].parts[0].text);
+    return providerReply({ empathy: '마음이 조금 복잡하군요.' });
+  } });
+  const { request } = await (await start(t, { geminiDemo: generate }))();
+  const response = await request('/recommendations', 'POST', {
+    mode: 'demo', synthetic: true, syntheticText: '실내에서 1분 이내로 쉬운 것만 할 수 있어요. 마음이 조금 복잡해요.',
+  });
+  const result = await response.json();
+  assert.deepEqual(outbound, ['마음이 조금 복잡해요.']);
+  assert.equal(result.empathy.kind, 'generated');
+  assert.equal(result.cards.length, 3);
+  assert.ok(result.cards.every(card => card.minutes === 1 && ['실내', '어디서나'].includes(card.location)));
+  await request('/recommendations', 'POST', {
+    mode: 'demo', synthetic: true, syntheticText: '시험이 1분 남아서 긴장돼요.',
+  });
+  assert.equal(outbound[1], '시험이 1분 남아서 긴장돼요.');
+});

@@ -24,22 +24,16 @@ export function createRecommendationContent(db, demo) {
   const addQuote = db.prepare(`INSERT INTO ${quotes} VALUES (?, ?, ?, ?, ?, ?, ?)`);
   const cardById = db.prepare(`SELECT payload FROM ${cards} WHERE revision = ? AND id = ?`);
   const cardChoices = db.prepare(`
-    WITH matching AS (
-      SELECT category, position, payload,
-        CASE WHEN :topic IS NOT NULL AND json_array_length(topics) = 1 THEN 0 ELSE 1 END AS priority
-      FROM ${cards}
-      WHERE revision = :revision
-        AND ((:topic IS NULL AND json_array_length(topics) <> 1)
-          OR EXISTS (SELECT 1 FROM json_each(topics) WHERE value = :topic))
-        AND (:minutes IS NULL OR minutes <= :minutes)
-        AND (:indoors = 0 OR location IN ('실내', '어디서나'))
-        AND (:easy = 0 OR difficulty = 'easy')
-        AND id NOT IN (SELECT value FROM json_each(:excluded))
-    ), ranked AS (
-      SELECT *, row_number() OVER (PARTITION BY category ORDER BY priority, position) AS category_rank
-      FROM matching
-    )
-    SELECT payload FROM ranked WHERE category_rank = 1 ORDER BY priority, position LIMIT 3
+    SELECT id, category, payload
+    FROM ${cards}
+    WHERE revision = :revision
+      AND ((:topic IS NULL AND json_array_length(topics) <> 1)
+        OR EXISTS (SELECT 1 FROM json_each(topics) WHERE value = :topic))
+      AND (:minutes IS NULL OR minutes <= :minutes)
+      AND (:indoors = 0 OR location IN ('실내', '어디서나'))
+      AND (:easy = 0 OR difficulty = 'easy')
+      AND (:rest = 0 OR category IN ('rest', 'sense', 'interest', 'notice'))
+    ORDER BY CASE WHEN :topic IS NOT NULL AND json_array_length(topics) = 1 THEN 0 ELSE 1 END, position
   `);
   const quoteByTopic = db.prepare(`
     SELECT text, source_label AS sourceLabel, source_url AS sourceUrl
@@ -67,12 +61,25 @@ export function createRecommendationContent(db, demo) {
       });
       mark.run(revision);
     },
-    findCards(revision, { topicId, maxMinutes, indoorsOnly, easyOnly }, excluded) {
-      const rows = cardChoices.all({
+    findCards(revision, { topicId, maxMinutes, indoorsOnly, easyOnly, restOnly }, initialExcluded, round) {
+      const eligible = cardChoices.all({
         revision, topic: topicId, minutes: maxMinutes, indoors: Number(indoorsOnly),
-        easy: Number(easyOnly), excluded: JSON.stringify(excluded),
+        easy: Number(easyOnly), rest: Number(restOnly),
       });
-      return rows.length === 3 ? rows.map(row => JSON.parse(row.payload)) : [];
+      const shown = new Set(initialExcluded);
+      for (let page = 0; page <= round; page++) {
+        const group = [];
+        const categories = new Set();
+        for (const row of eligible) {
+          if (shown.has(row.id) || categories.has(row.category)) continue;
+          group.push(row);
+          categories.add(row.category);
+          shown.add(row.id);
+          if (group.length === 3) break;
+        }
+        if (group.length < 3) return [];
+        if (page === round) return group.map(row => JSON.parse(row.payload));
+      }
     },
     findCard(revision, id) {
       const row = cardById.get(revision, id);

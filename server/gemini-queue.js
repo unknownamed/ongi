@@ -3,6 +3,8 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 
 const MINUTE_MS = 60_000;
+const TRANSIENT_BACKOFF_MS = 350;
+const TRANSIENT_STATUS = new Set([408, 500, 502, 503, 504]);
 
 export function createGeminiQueue({ generate, concurrency, requestsPerMinute, queueSize, inlineMs, deadlineMs }) {
   const jobs = new Map();
@@ -46,18 +48,21 @@ export function createGeminiQueue({ generate, concurrency, requestsPerMinute, qu
     for (let index = pending.length - 1; index >= 0; index--) {
       if (pending[index].deadline > now) continue;
       const job = pending.splice(index, 1)[0];
-      if (job.safetyRetried) finishWithSafeResponse(job);
+      if (job.safetyRetried || job.transientRetried) finishWithSafeResponse(job);
       else finish(job, 'failed');
     }
     const nextSlot = calls.length >= requestsPerMinute ? calls[0] + MINUTE_MS : now;
     const allowedAt = Math.max(nextSlot, cooldownUntil);
     while (pending.length && active < concurrency && allowedAt <= now && calls.length < requestsPerMinute) {
-      void run(pending.shift());
+      const index = pending.findIndex(job => job.notBefore <= now);
+      if (index === -1) break;
+      void run(pending.splice(index, 1)[0]);
     }
     if (!pending.length) return;
     const nextDeadline = Math.min(...pending.map(job => job.deadline));
     const nextBudget = calls.length >= requestsPerMinute ? calls[0] + MINUTE_MS : allowedAt;
-    const nextAttempt = Math.max(nextBudget, cooldownUntil);
+    const firstEligible = Math.min(...pending.map(job => job.notBefore));
+    const nextAttempt = Math.max(nextBudget, cooldownUntil, firstEligible);
     const next = nextAttempt > now ? Math.min(nextDeadline, nextAttempt) : nextDeadline;
     wake = setTimeout(drain, Math.max(1, next - Date.now()));
     wake.unref();
@@ -74,6 +79,7 @@ export function createGeminiQueue({ generate, concurrency, requestsPerMinute, qu
       if (job.state === 'pending') finish(job, 'ready', job.onSuccess(generated));
     } catch (error) {
       const rateLimited = error?.status === 429;
+      const transient = TRANSIENT_STATUS.has(error?.status) || error?.name === 'TimeoutError' || error?.code === 'GEMINI_NETWORK';
       if (rateLimited) cooldownUntil = Math.max(cooldownUntil, Date.now() + (error.retryMs ?? MINUTE_MS));
       if (job.state === 'pending') {
         if (rateLimited && cooldownUntil < job.deadline) {
@@ -81,7 +87,11 @@ export function createGeminiQueue({ generate, concurrency, requestsPerMinute, qu
         } else if (error instanceof EmpathySafetyError && error.retry && !job.safetyRetried && Date.now() < job.deadline) {
           job.safetyRetried = true;
           pending.push(job);
-        } else if (error instanceof EmpathySafetyError || job.safetyRetried) {
+        } else if (transient && !job.transientRetried && Date.now() + TRANSIENT_BACKOFF_MS < job.deadline) {
+          job.transientRetried = true;
+          job.notBefore = Date.now() + TRANSIENT_BACKOFF_MS;
+          pending.push(job);
+        } else if (error instanceof EmpathySafetyError || job.safetyRetried || transient) {
           finishWithSafeResponse(job);
         } else {
           finish(job, 'failed');
@@ -103,8 +113,11 @@ export function createGeminiQueue({ generate, concurrency, requestsPerMinute, qu
     submit(owner, input, onSuccess, onWithheld) {
       prune();
       if (closed || active + pending.length >= queueSize) return null;
-      const job = { id: randomUUID(), owner, input, onSuccess, onWithheld, safetyRetried: false, state: 'pending', deadline: Date.now() + deadlineMs,
-        controller: new AbortController() };
+      const job = {
+        id: randomUUID(), owner, input, onSuccess, onWithheld,
+        safetyRetried: false, transientRetried: false, notBefore: 0,
+        state: 'pending', deadline: Date.now() + deadlineMs, controller: new AbortController(),
+      };
       job.done = new Promise(resolve => { job.resolve = resolve; });
       jobs.set(job.id, job);
       pending.push(job);

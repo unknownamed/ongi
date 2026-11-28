@@ -113,9 +113,10 @@ function explainedContext(text) {
     .map(match => Math.max(0, Number(match[1]) - Number(match[0].endsWith('미만'))));
   return {
     topicId: topicMatches.length === 1 ? topicMatches[0][0] :
-      topicMatches.length === 0 && /마음이\s*복잡|기분이\s*복잡|기운이\s*없/.test(normalized) ? 'feelings' : null,
+      topicMatches.length === 0 && /(?:마음|기분)이\s*(?:(?:좀|조금|너무)\s*)?복잡|기운이\s*없/.test(normalized) ? 'feelings' : null,
     maxMinutes: timeLimits.length ? Math.min(...timeLimits) : null,
     indoorsOnly: /실내에서|밖에\s*나갈\s*수\s*없|실외는\s*어려/.test(normalized),
+    restOnly: /쉬고\s*싶|잠깐\s*쉬고자|휴식만/.test(normalized),
     easyOnly: /쉬운\s*(?:것|걸|행동)|(?:간단한|가벼운)\s*(?:것|걸|행동|게)|쉬운\s*게|어려운\s*(?:건|것은)\s*못/.test(normalized),
   };
 }
@@ -209,10 +210,12 @@ export function createOngiServer({ secret, database, catalog, demo = false, gemi
     let topicId = null;
     let empathy = null;
     let rawText = null;
-    let excluded = [];
+    let initialExcluded = [];
+    let round = 0;
     let maxMinutes = null;
     let indoorsOnly = false;
     let easyOnly = false;
+    let restOnly = false;
     if (Object.hasOwn(body, 'constraints')) {
       const constraints = body.constraints;
       if (!constraints || typeof constraints !== 'object' || Array.isArray(constraints)) invalid('추천 조건을 확인해 주세요.');
@@ -241,10 +244,16 @@ export function createOngiServer({ secret, database, catalog, demo = false, gemi
     if (mode === 'reroll') {
       const prev = readRecommendation(body.recommendationToken, owner);
       topicId = prev.topicId;
-      excluded = prev.cardIds;
+      if (prev.revision === revision && Number.isInteger(prev.round)) {
+        round = prev.round + 1;
+        initialExcluded = prev.initialExcluded ?? [];
+      } else {
+        initialExcluded = prev.cardIds;
+      }
       maxMinutes = prev.maxMinutes ?? null;
       indoorsOnly = prev.indoorsOnly === true;
       easyOnly = prev.easyOnly === true;
+      restOnly = prev.restOnly === true;
     }
     if (mode === 'demo') {
       if (!demo) notFound();
@@ -270,10 +279,11 @@ export function createOngiServer({ secret, database, catalog, demo = false, gemi
       if (context.maxMinutes !== null) maxMinutes = Math.min(maxMinutes ?? Infinity, context.maxMinutes);
       indoorsOnly ||= context.indoorsOnly;
       easyOnly ||= context.easyOnly;
+      restOnly ||= context.restOnly;
       if (mode === 'text' && topicId) empathy.text = topics.get(topicId).empathy;
     }
-    const constraints = { topicId, maxMinutes, indoorsOnly, easyOnly };
-    const choices = recommendationContent.findCards(revision, constraints, excluded).map(publicCard);
+    const constraints = { topicId, maxMinutes, indoorsOnly, easyOnly, restOnly };
+    const choices = recommendationContent.findCards(revision, constraints, initialExcluded, round).map(publicCard);
     const quote = ['text', 'topic', 'demo'].includes(mode) ? recommendationContent.findQuote(revision, topicId) : null;
     const ready = empathy => {
       if (!choices.length) {
@@ -286,7 +296,7 @@ export function createOngiServer({ secret, database, catalog, demo = false, gemi
       return {
         state: 'ready', empathy, quote, cards: choices,
         recommendationToken: security.pack('recommendation', {
-          owner, topicId, maxMinutes, indoorsOnly, easyOnly, cardIds, revision, auditId,
+          owner, topicId, maxMinutes, indoorsOnly, easyOnly, restOnly, cardIds, revision, auditId, round, initialExcluded,
         }, TOKEN_SECONDS),
       };
     };
