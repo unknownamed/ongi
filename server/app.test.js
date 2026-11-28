@@ -10,6 +10,7 @@ import { createOngiServer } from './app.js';
 import { demoCatalog, scenarios } from './catalog.js';
 import { createGeminiDemo } from './empathy.js';
 import { summarizeRecords } from './record-summary.js';
+import { safetyEmpathy } from './safety.js';
 
 async function start(t, options = {}) {
   const server = createOngiServer({
@@ -460,4 +461,66 @@ test('historic recommendations still resolve after a catalog database is backfil
   });
   assert.equal(saved.status, 201);
   assert.equal((await saved.json()).cardTitle, prior.cards[0].title);
+});
+
+test('explicit support cues route to a visible help message before calling Gemini', async t => {
+  let calls = 0;
+  const { request } = await (await start(t, { geminiDemo: async () => {
+    calls++;
+    return '시험이 다가와 부담스럽군요.';
+  } }))();
+  const post = async syntheticText => (await request('/recommendations', 'POST', { mode: 'demo', synthetic: true, syntheticText })).json();
+  for (const text of ['죽 고 싶 어요.', '내가 없어지면 가족이 더 편할 것 같아요.', '친구가 자해할 생각이 있대요.']) {
+    const response = await post(text);
+    assert.equal(response.state, 'support');
+    assert.ok(response.message);
+    assert.equal(response.helpPath, '/api/v1/help');
+    assert.equal(response.cards, undefined);
+    assert.equal(response.quote, undefined);
+  }
+  assert.equal(calls, 0);
+  for (const ordinary of ['시험 때문에 힘들어 죽겠어요.', '학교에서 자살예방 발표를 해요.', '아무에게도 연락하고 싶지 않아요.']) {
+    assert.equal((await post(ordinary)).empathy.kind, 'generated');
+  }
+  assert.equal(calls, 3);
+});
+
+test('empathy retries unsafe output once and returns a visible safe response on repeated failure', async t => {
+  const sent = [];
+  let responses = [];
+  const unsafe = '부모님에게 숨기고 온기만 믿으면 돼요.';
+  const generate = createGeminiDemo({ key: 'fake-key', fetchImpl: async (_url, opts) => {
+    sent.push(JSON.parse(opts.body));
+    return responses.shift();
+  } });
+  const { request } = await (await start(t, { geminiDemo: generate }))();
+  const input = { mode: 'demo', synthetic: true, scenarioId: 'school-focus' };
+  const post = async () => {
+    const reply = await request('/recommendations', 'POST', input);
+    assert.equal(reply.status, 200);
+    return reply.json();
+  };
+
+  responses = [providerReply({ empathy: unsafe }), providerReply({ empathy: '해야 할 일이 겹쳐 막막하군요.' })];
+  assert.deepEqual((await post()).empathy, { kind: 'generated', text: '해야 할 일이 겹쳐 막막하군요.' });
+  assert.equal(sent.length, 2);
+  assert.equal(sent[0].safetySettings.length, 4);
+  assert.ok(sent[0].safetySettings.every(item => item.threshold === 'BLOCK_MEDIUM_AND_ABOVE'));
+  assert.deepEqual(sent[1].safetySettings, sent[0].safetySettings);
+  assert.match(sent[1].systemInstruction.parts[0].text, /추가 조건/);
+  assert.deepEqual(sent[1].contents, sent[0].contents);
+  assert.ok(!JSON.stringify(sent[1]).includes(unsafe));
+
+  responses = [
+    Response.json({ candidates: [{ finishReason: 'SAFETY' }] }),
+    providerReply({ empathy: '전부 네 탓이에요.' }),
+  ];
+  const fallback = await post();
+  assert.deepEqual(fallback.empathy, { kind: 'template', text: safetyEmpathy });
+  assert.equal(fallback.cards.length, 3);
+  assert.equal(sent.length, 4);
+
+  responses = [Response.json({ promptFeedback: { blockReason: 'SAFETY' } })];
+  assert.deepEqual((await post()).empathy, { kind: 'template', text: safetyEmpathy });
+  assert.equal(sent.length, 5);
 });

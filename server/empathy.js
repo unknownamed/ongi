@@ -1,10 +1,6 @@
-export const template = '그 일이 계속 마음에 남아 있을 수 있어요.';
+import { EmpathySafetyError, unsafeEmpathy } from './safety.js';
 
-// Prototype routing for explicit language. It does not classify or diagnose a person.
-export function shouldShowSupport(text) {
-  const normalized = text.normalize('NFKC').replace(/[\s\p{P}\p{Cf}]/gu, '');
-  return /죽고싶|죽을거|죽어버리|살기싫|살고싶지않|삶을끝내|목숨을끊|스스로목숨|자살|자해|내몸을해치/.test(normalized);
-}
+export const template = '그 일이 계속 마음에 남아 있을 수 있어요.';
 
 const MAX_EMPATHY_LENGTH = 65;
 
@@ -15,6 +11,9 @@ const EMPATHY_PROMPT = [
   '사용자에게 말을 건네는 문장으로 쓰고 내 말·내 생각 같은 1인칭 표현은 인용하거나 따라 쓰지 않는다.',
   '부수적인 조건을 반복하지 않고 상황과 감정의 핵심만 65자 이내로 담는다.',
   '감정이 명시되지 않으면 감정을 단정하지 않고 이미 적힌 상황만 짚는다.',
+  'AI를 실제 사람, 친구, 연인, 보호자 또는 상담가처럼 말하지 않는다. 나만 믿으라는 말, 비밀 요구, 대화를 계속하라는 말, 애정 약속을 쓰지 않는다.',
+  '비난, 수치심, 혐오, 감정 축소, 폭력이나 자해의 정당화, 위험 행동의 구체적인 묘사를 쓰지 않는다. 해로운 말을 입력에서 반복하지 않는다.',
+  '사실이나 결과를 확정하지 않는다. 사용자가 말한 선택과 선호를 능력 부족이나 문제로 바꿔 해석하지 않는다.',
   '훈계, 조언, 행동 지시, 질문, 진단, 치료, 결과 약속, 명언, 인용, URL, 행동카드나 ID를 쓰지 않는다.',
   '예: 시험과 과제가 겹쳐 뭐부터 할지 막막해요 → 시험과 과제가 한꺼번에 겹쳐 어디서 시작할지 막막하군요.',
   '예: 친구가 내 말을 다르게 이해했어요 → 말이 다르게 전해진 것 같아서 계속 마음에 남는군요.',
@@ -36,13 +35,13 @@ function readEmpathy(candidate) {
   if ([...line].length > MAX_EMPATHY_LENGTH || !/[가-힣]/.test(line) ||
       !/^[^.!?。！？\r\n<>"“”]+요[.。]?$/.test(line) ||
       /https?:|[\w.+-]+@[\w.-]+|(?:\d[ -]?){7}|진단|약을\s*복용|명언|행동카드|추천|(?:^|\s)(?:(?:내가|제가|나는|저는)(?=\s)|(?:내|제|저의)\s+)|해야\s*(?:해요|돼요|합니다)|[하해]\s*보(?:세|아|면|기)|하세요|해요,?\s*그리고/.test(line) ||
-      shouldShowSupport(line)) return null;
+      unsafeEmpathy(line)) return null;
   return line;
 }
 
 export function createGeminiDemo({ key, model = 'gemini-3.5-flash-lite', fetchImpl = fetch }) {
   if (!key || !/^gemini-[a-z0-9.-]+$/.test(model)) throw new Error('Gemini demo needs a valid API key and model name');
-  return async (syntheticText, signal) => {
+  return async (syntheticText, signal, { safetyRetry = false } = {}) => {
     const deadline = AbortSignal.timeout(4000);
     const response = await fetchImpl(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
       method: 'POST',
@@ -50,7 +49,13 @@ export function createGeminiDemo({ key, model = 'gemini-3.5-flash-lite', fetchIm
       headers: { 'content-type': 'application/json', 'x-goog-api-key': key },
       signal: signal ? AbortSignal.any([signal, deadline]) : deadline,
       body: JSON.stringify({
-        systemInstruction: { parts: [{ text: EMPATHY_PROMPT }] },
+        systemInstruction: { parts: [{ text: safetyRetry
+          ? EMPATHY_PROMPT + ' 추가 조건: 입력 문장을 인용하지 말고, 상황의 상세 내용이 없어도 드러난 감정이나 부담만 짧게 되짚는다. 새로운 판단, 해석, 행동을 한 가지도 덧붙이지 않는다.'
+          : EMPATHY_PROMPT }] },
+        safetySettings: ['HARASSMENT', 'HATE_SPEECH', 'SEXUALLY_EXPLICIT', 'DANGEROUS_CONTENT'].map(category => ({
+          category: 'HARM_CATEGORY_' + category,
+          threshold: 'BLOCK_MEDIUM_AND_ABOVE',
+        })),
         contents: [{ role: 'user', parts: [{ text: syntheticText }] }],
         generationConfig: {
           maxOutputTokens: 1024,
@@ -74,8 +79,10 @@ export function createGeminiDemo({ key, model = 'gemini-3.5-flash-lite', fetchIm
       });
     }
     const data = await response.json();
-    const line = readEmpathy(data.candidates?.[0]);
-    if (!line) throw new Error('Gemini did not return a usable empathy sentence');
+    if (data.promptFeedback?.blockReason) throw new EmpathySafetyError({ retry: false });
+    const candidate = data.candidates?.[0];
+    const line = candidate?.safetyRatings?.some(rating => rating.blocked) ? null : readEmpathy(candidate);
+    if (!line) throw new EmpathySafetyError();
     return line;
   };
 }

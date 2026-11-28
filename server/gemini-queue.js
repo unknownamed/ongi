@@ -1,3 +1,4 @@
+import { EmpathySafetyError } from './safety.js';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 
@@ -18,7 +19,16 @@ export function createGeminiQueue({ generate, concurrency, requestsPerMinute, qu
     job.expiresAt = Date.now() + MINUTE_MS * 5;
     job.input = undefined;
     job.onSuccess = undefined;
+    job.onWithheld = undefined;
     job.resolve();
+  }
+
+  function finishWithSafeResponse(job) {
+    try {
+      finish(job, 'ready', job.onWithheld());
+    } catch {
+      finish(job, 'failed');
+    }
   }
 
   function prune() {
@@ -34,7 +44,10 @@ export function createGeminiQueue({ generate, concurrency, requestsPerMinute, qu
     const now = Date.now();
     while (calls.length && calls[0] <= now - MINUTE_MS) calls.shift();
     for (let index = pending.length - 1; index >= 0; index--) {
-      if (pending[index].deadline <= now) finish(pending.splice(index, 1)[0], 'failed');
+      if (pending[index].deadline > now) continue;
+      const job = pending.splice(index, 1)[0];
+      if (job.safetyRetried) finishWithSafeResponse(job);
+      else finish(job, 'failed');
     }
     const nextSlot = calls.length >= requestsPerMinute ? calls[0] + MINUTE_MS : now;
     const allowedAt = Math.max(nextSlot, cooldownUntil);
@@ -57,14 +70,22 @@ export function createGeminiQueue({ generate, concurrency, requestsPerMinute, qu
       job.controller.signal, AbortSignal.timeout(Math.max(1, job.deadline - Date.now())),
     ]);
     try {
-      const generated = await generate(job.input, signal);
+      const generated = await generate(job.input, signal, { safetyRetry: job.safetyRetried });
       if (job.state === 'pending') finish(job, 'ready', job.onSuccess(generated));
     } catch (error) {
       const rateLimited = error?.status === 429;
       if (rateLimited) cooldownUntil = Math.max(cooldownUntil, Date.now() + (error.retryMs ?? MINUTE_MS));
       if (job.state === 'pending') {
-        if (rateLimited && cooldownUntil < job.deadline) pending.push(job);
-        else finish(job, 'failed');
+        if (rateLimited && cooldownUntil < job.deadline) {
+          pending.push(job);
+        } else if (error instanceof EmpathySafetyError && error.retry && !job.safetyRetried && Date.now() < job.deadline) {
+          job.safetyRetried = true;
+          pending.push(job);
+        } else if (error instanceof EmpathySafetyError || job.safetyRetried) {
+          finishWithSafeResponse(job);
+        } else {
+          finish(job, 'failed');
+        }
       }
     } finally {
       active--;
@@ -79,10 +100,10 @@ export function createGeminiQueue({ generate, concurrency, requestsPerMinute, qu
   }
 
   return {
-    submit(owner, input, onSuccess) {
+    submit(owner, input, onSuccess, onWithheld) {
       prune();
       if (closed || active + pending.length >= queueSize) return null;
-      const job = { id: randomUUID(), owner, input, onSuccess, state: 'pending', deadline: Date.now() + deadlineMs,
+      const job = { id: randomUUID(), owner, input, onSuccess, onWithheld, safetyRetried: false, state: 'pending', deadline: Date.now() + deadlineMs,
         controller: new AbortController() };
       job.done = new Promise(resolve => { job.resolve = resolve; });
       jobs.set(job.id, job);

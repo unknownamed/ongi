@@ -3,7 +3,8 @@ import { createServer } from 'node:http';
 import { createSecurity, createStore } from './storage.js';
 import { createGeminiQueue } from './gemini-queue.js';
 import { publicHelp, scenarios, validateCatalog, validateManagedCatalog } from './catalog.js';
-import { shouldShowSupport, template } from './empathy.js';
+import { template } from './empathy.js';
+import { safetyEmpathy, shouldShowSupport } from './safety.js';
 import { koreanDate, summarizeRecords } from './record-summary.js';
 
 const PREFIX = '/api/v1';
@@ -204,7 +205,7 @@ export function createOngiServer({ secret, database, catalog, demo = false, gemi
     const mode = body.mode;
     if (typeof mode !== 'string' || !Object.hasOwn(REQUEST_FIELDS, mode)) invalid('추천 방식을 선택해 주세요.');
     allowedFields(body, REQUEST_FIELDS[mode]);
-    const { revision, topics } = catalogSnapshot();
+    const { revision, topics, data } = catalogSnapshot();
     let topicId = null;
     let empathy = null;
     let rawText = null;
@@ -261,7 +262,7 @@ export function createOngiServer({ secret, database, catalog, demo = false, gemi
       }
     }
     if (rawText && shouldShowSupport(rawText)) {
-      return json(res, 200, { state: 'support', helpPath: `${PREFIX}/help` });
+      return json(res, 200, { state: 'support', message: data.help.message, helpPath: `${PREFIX}/help` });
     }
     if (rawText) {
       const context = explainedContext(rawText);
@@ -293,7 +294,9 @@ export function createOngiServer({ secret, database, catalog, demo = false, gemi
 
     const input = safeSyntheticText(rawText);
     if (!geminiQueue) unavailable();
-    const job = geminiQueue.submit(owner, input, generated => ready({ kind: 'generated', text: generated }));
+    const job = geminiQueue.submit(owner, input,
+      generated => ready({ kind: 'generated', text: generated }),
+      () => ready({ kind: 'template', text: safetyEmpathy }));
     if (!job) {
       res.setHeader('Retry-After', '3');
       throw new HttpError(429, 'GEMINI_QUEUE_FULL', '대기 중인 요청이 많아요. 잠시 뒤 다시 시도해 주세요.');

@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "온기 PC 웹 API",
-    "version": "1.2.0",
+    "version": "1.3.0",
     "description": "PC 화면에 연결하는 공용 규격. Gemini 호출은 가상 데이터 전용 로컬 시연 모드에서만 가능하다."
   },
   "servers": [
@@ -1409,11 +1409,16 @@
               },
               "helpPath": {
                 "const": "/api/v1/help"
+              },
+              "message": {
+                "type": "string",
+                "description": "도움 페이지를 열기 전 표시할 사전 작성 문구"
               }
             },
             "required": [
               "state",
-              "helpPath"
+              "helpPath",
+              "message"
             ],
             "additionalProperties": false
           },
@@ -2129,7 +2134,8 @@
             "enum": [
               "template",
               "generated"
-            ]
+            ],
+            "description": "generated는 검사 통과 생성 문장, template은 일반 사용자용 또는 안전 검사 이후의 사전 작성 문구."
           },
           "text": {
             "type": "string"
