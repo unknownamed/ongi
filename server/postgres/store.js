@@ -109,12 +109,12 @@ export function createPostgresStore(pool, scope, security, { closePool = false }
       async findCard(revision, id) {
         return (await one(pool, 'SELECT payload FROM ongi_cards WHERE scope=$1 AND revision=$2 AND id=$3', [scope, revision, id]))?.payload ?? null;
       },
-      async findQuote(revision, topicId, vary) {
+      async findQuote(revision, topicId, vary, allowedQuotes) {
         const { rows } = await pool.query(`SELECT text, source_label AS "sourceLabel", source_url AS "sourceUrl",
           (cardinality(topics)=0) AS "isGlobal" FROM ongi_quotes
           WHERE scope=$1 AND revision=$2 AND (cardinality(topics)=0 OR $3::text = ANY(topics))
           ORDER BY (cardinality(topics)=0), position`, [scope, revision, topicId]);
-        return selectQuote(rows, vary);
+        return selectQuote(rows, vary, allowedQuotes);
       },
     },
   };

@@ -24,7 +24,7 @@ export function createPostgresQueue(pool, scope, security, options, defer) {
     await db.query(`UPDATE ongi_jobs
       SET state=CASE WHEN fallback_on_failure OR safety_retried OR transient_retried THEN 'ready' ELSE 'failed' END,
           payload=NULL, expires_at=$2::bigint+${RESULT_TTL}, lease_id=NULL, lease_until=NULL
-      WHERE scope=$1 AND state='pending' AND deadline <= $2 AND COALESCE(lease_until,0) <= $2`, [scope, now]);
+      WHERE scope=$1 AND state='pending' AND deadline <= $2 AND (fallback_on_failure OR COALESCE(lease_until,0) <= $2)`, [scope, now]);
     await db.query('DELETE FROM ongi_jobs WHERE scope=$1 AND expires_at <= $2 AND COALESCE(lease_until,0) <= $2', [scope, now]);
   }
 
@@ -47,9 +47,18 @@ export function createPostgresQueue(pool, scope, security, options, defer) {
       const { rows: [budget] } = await db.query(`
         SELECT (SELECT count(*)::int FROM ongi_gemini_attempts WHERE scope=$1) AS attempts,
           (SELECT count(*)::int FROM ongi_jobs WHERE scope=$1 AND lease_until > $2) AS active,
+          (SELECT min(started_at) FROM ongi_gemini_attempts WHERE scope=$1) AS oldest_attempt,
           COALESCE((SELECT until_at FROM ongi_gemini_cooldowns WHERE scope=$1),0) AS cooldown
       `, [scope, now]);
-      if (budget.attempts >= requestsPerMinute || budget.active >= concurrency || Number(budget.cooldown) > now) return null;
+      const budgetAt = budget.attempts >= requestsPerMinute ? Number(budget.oldest_attempt) + MINUTE : now;
+      const allowedAt = Math.max(budgetAt, Number(budget.cooldown));
+      if (allowedAt > now) {
+        await db.query(`UPDATE ongi_jobs SET state='ready', payload=NULL, expires_at=$2::bigint+$3
+          WHERE scope=$1 AND state='pending' AND fallback_on_failure AND lease_id IS NULL AND deadline <= $4`,
+        [scope, now, RESULT_TTL, allowedAt]);
+        return null;
+      }
+      if (budget.active >= concurrency) return null;
 
       const { rows: [job] } = await db.query(`
         UPDATE ongi_jobs SET lease_id=$3, lease_until=$2::bigint+${LEASE}

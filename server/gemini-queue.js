@@ -46,14 +46,15 @@ export function createGeminiQueue({ generate, concurrency, requestsPerMinute, qu
     if (closed || !pending.length) return;
     const now = Date.now();
     while (calls.length && calls[0] <= now - MINUTE_MS) calls.shift();
+    const budgetOpensAt = calls.length >= requestsPerMinute ? calls[0] + MINUTE_MS : now;
+    const allowedAt = Math.max(budgetOpensAt, cooldownUntil);
     for (let index = pending.length - 1; index >= 0; index--) {
-      if (pending[index].deadline > now) continue;
+      const waiting = pending[index];
+      if (waiting.deadline > now && (!waiting.fallbackOnFailure || waiting.deadline > allowedAt)) continue;
       const job = pending.splice(index, 1)[0];
       if (job.fallbackOnFailure || job.safetyRetried || job.transientRetried) finishWithSafeResponse(job);
       else finish(job, 'failed');
     }
-    const nextSlot = calls.length >= requestsPerMinute ? calls[0] + MINUTE_MS : now;
-    const allowedAt = Math.max(nextSlot, cooldownUntil);
     while (pending.length && active < concurrency && allowedAt <= now && calls.length < requestsPerMinute) {
       const index = pending.findIndex(job => job.notBefore <= now);
       if (index === -1) break;
@@ -107,7 +108,14 @@ export function createGeminiQueue({ generate, concurrency, requestsPerMinute, qu
   function get(id, owner) {
     prune();
     const job = jobs.get(id);
-    return job?.owner === owner ? job : undefined;
+    if (!job || job.owner !== owner) return undefined;
+    if (job.state === 'pending' && job.fallbackOnFailure && job.deadline <= Date.now()) {
+      const index = pending.indexOf(job);
+      if (index !== -1) pending.splice(index, 1);
+      finishWithSafeResponse(job);
+      job.controller.abort();
+    }
+    return job;
   }
 
   return {

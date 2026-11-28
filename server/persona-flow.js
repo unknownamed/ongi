@@ -18,11 +18,12 @@ export async function runPersona(url, persona, { synthetic = false, authorizatio
   };
   async function send(path, body) {
     let reply = await request(path, 'POST', body, [200, 202]);
-    for (let attempt = 0; reply.state === 'pending' && attempt < 35; attempt++) {
+    const deadline = Date.now() + 16_000;
+    while (reply.state === 'pending' && Date.now() < deadline) {
       await delay(pollMs);
       reply = await request(reply.statusPath.replace('/api/v1', ''), 'GET', undefined, [200, 202]);
     }
-    assert.notEqual(reply.state, 'pending');
+    assert.notEqual(reply.state, 'pending', `${persona.id}: ${path} did not finish within 16 seconds`);
     return reply;
   }
 

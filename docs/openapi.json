@@ -2012,6 +2012,14 @@
             "type": "string",
             "minLength": 1
           },
+          "contextTags": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,39}$"
+            }
+          },
           "approved": {
             "type": "boolean"
           },

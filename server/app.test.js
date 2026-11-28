@@ -637,9 +637,9 @@ test('scenario-specific cards reach the first recommendation and stay within the
     assert.equal(result.state, 'ready', tag);
     assert.equal(result.cards.length, 3, tag);
     assert.ok(result.cards.every(card => card.id.startsWith(tag + '-')), tag);
-    if (tag === 'friends-exclusion' || tag === 'family-comparison') assert.equal(result.quote, null, tag);
+    if (['friends-exclusion', 'friends-messages', 'family-comparison'].includes(tag)) assert.equal(result.quote, null, tag);
     else assert.ok(demoCatalog.quotes.some(quote => quote.text === result.quote.text &&
-      quote.topicIds.includes(tag.split('-')[0])), tag);
+      quote.contextTags?.includes(tag)), tag);
   }
   const limited = await (await client.request('/recommendations', 'POST', {
     mode: 'text', text: '학교 발표 때문에 긴장돼요. 1분밖에 없어요.',
@@ -712,4 +712,71 @@ test('interactive demo uses typed fictional turns, prevents cross-session access
   assert.equal((await outsider.request(path)).status, 404);
   assert.equal((await client.request(path, 'DELETE')).status, 204);
   assert.equal((await client.request(path)).status, 404);
+});
+
+test('Gemini response validation rejects invented events and preserves wishes, worries and refusal', async () => {
+  let result;
+  const generate = createGeminiDemo({ key: 'fake-key', fetchImpl: async () => providerReply({ empathy: result }) });
+  const drawing = '앞선 가상 상황: 쉬는 시간에 혼자 있었어요.\n현재 가상 메시지: 나도 같이 그림 그리고 싶었어요.';
+  for (const text of [
+    '함께 그림을 그리던 시간이 더 아쉽게 느껴졌겠어요.',
+    '혼자 그림을 그리는 동안 함께하고 싶었군요.',
+    '함께 그림을 그리며 즐거웠군요.',
+  ]) {
+    result = text;
+    await assert.rejects(generate(drawing), { name: 'Error' });
+  }
+  result = '잔뜩 열어둔 탭을 보며 손이 잘 안 움직여서 답답하겠어요.';
+  await assert.rejects(generate('탭을 열어 두기만 하고 손이 잘 안 가요.'));
+  result = '엄마와 언니를 비교하는 말 때문에 마음이 상했군요.';
+  await assert.rejects(generate('엄마가 자꾸 저를 언니랑 비교해요.'));
+  result = '어머니가 언니와 비교하는 말씀을 하셔서 마음이 상해 방으로 올라오셨군요.';
+  await assert.rejects(generate('엄마가 자꾸 저를 언니랑 비교해서 밥 먹다가 그냥 올라왔어요.'));
+  result = '함께 그림을 그리고 싶은 마음이 있었군요.';
+  assert.equal(await generate(drawing), result);
+  result = '가지고 있던 자료를 더 읽고 싶어졌군요.';
+  await assert.rejects(generate('아직 더 읽고 싶진 않아요.'), { name: 'Error' });
+  result = '친구가 웃어서 신경이 많이 쓰였겠어요.';
+  await assert.rejects(generate('친구가 웃을까 봐 걱정돼요.'), { name: 'Error' });
+  result = '친구가 웃을까 봐 걱정되는군요.';
+  assert.equal(await generate('친구가 웃을까 봐 걱정돼요.'), result);
+});
+
+test('six variants preserve relevant card contexts and suppress mismatched quotes', async t => {
+  const { runPersonaScenarios } = await import('./persona-flow.js');
+  const { groundingScenarios } = await import('./fixtures/persona-scenarios.js');
+  const server = createOngiServer({ secret: 'grounding-test-secret-that-is-long-enough', database: ':memory:', catalog: demoCatalog, demo: true });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const results = await runPersonaScenarios(`http://127.0.0.1:${server.address().port}/api/v1`, {}, groundingScenarios);
+  for (const result of results) {
+    const persona = groundingScenarios.find(entry => entry.id === result.id);
+    if (!persona.skipQuote) {
+      assert.ok(demoCatalog.quotes.some(quote =>
+        quote.text === result.quote.text && quote.contextTags?.includes(persona.tag)), persona.id);
+    }
+    if (result.id === 'want-drawing' || result.id === 'want-alternate') {
+      assert.equal(result.replies.at(-1).text, '같이 그림을 그리고 싶은 마음이 있었군요.');
+    }
+    if (result.id === 'mixed') {
+      assert.equal(result.replies.at(-1).text, '쓸 수 있는 시간에 맞춰 볼게요.');
+      assert.ok(result.cards.every(card => !demoCatalog.cards.find(candidate => candidate.id === card.id).contextTags?.length));
+    }
+  }
+});
+
+test('conversation still responds when the Gemini minute quota cannot reopen before its deadline', async t => {
+  let providerCalls = 0;
+  const { request } = await (await start(t, {
+    geminiRequestsPerMinute: 1, geminiDeadlineMs: 200, geminiInlineMs: 30,
+    geminiDemo: async () => { providerCalls++; return '발표가 마음에 걸리는군요.'; },
+  }))();
+  const body = { action: 'message', synthetic: true, text: '내일 발표라 떨려요.' };
+  const first = await (await request('/conversation', 'POST', body)).json();
+  assert.equal(first.reply.kind, 'generated');
+  const second = await (await request('/conversation', 'POST', { ...body, conversationToken: first.conversationToken })).json();
+  assert.equal(second.state, 'message');
+  assert.equal(second.reply.kind, 'template');
+  assert.equal(providerCalls, 1);
 });

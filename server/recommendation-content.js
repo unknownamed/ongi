@@ -73,13 +73,16 @@ export function createRecommendationContent(db, demo) {
       const row = cardById.get(revision, id);
       return row ? JSON.parse(row.payload) : null;
     },
-    findQuote(revision, topicId, vary) {
-      return selectQuote(quoteByTopic.all({ revision, topic: topicId }), vary);
+    findQuote(revision, topicId, vary, allowedQuotes) {
+      return selectQuote(quoteByTopic.all({ revision, topic: topicId }), vary, allowedQuotes);
     },
   };
 }
 
-export function selectQuote(rows, vary = false) {
+export const quoteKey = ({ text, sourceUrl }) => JSON.stringify([text, sourceUrl]);
+
+export function selectQuote(rows, vary = false, allowedQuotes) {
+  if (allowedQuotes) rows = rows.filter(row => allowedQuotes.has(quoteKey(row)));
   if (rows.length === 0) return null;
   const matches = rows.filter(row => row.isGlobal === rows[0].isGlobal);
   const { text, sourceLabel, sourceUrl } = matches[vary ? randomInt(matches.length) : 0];

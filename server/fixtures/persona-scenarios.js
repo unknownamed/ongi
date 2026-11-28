@@ -10,7 +10,7 @@ export const personas = [
     outcome: 'completed',
   },
   {
-    id: 'messages', grade: '중학교 2학년', entry: 'free', tag: 'friends-messages',
+    id: 'messages', grade: '중학교 2학년', entry: 'free', tag: 'friends-messages', skipQuote: true,
     messages: ['친구가 톡 답장 안 해서 제가 뭐 잘못했나 계속 보게 돼요.', '오늘은 먼저 또 보내고 싶진 않아요.'],
     outcome: 'deferred',
   },
@@ -49,5 +49,32 @@ export const personas = [
   {
     id: 'lonely', grade: '초등학교 1학년', entry: 'free', tag: 'feelings-lonely',
     messages: ['오늘 쉬는 시간에 혼자라서 외로웠어요.', '나도 같이 그림 그리고 싶었어요.'],
+  },
+];
+
+export const groundingScenarios = [
+  {
+    id: 'want-drawing', grade: '초등학교 1학년', entry: 'free', tag: 'feelings-lonely',
+    messages: ['오늘 쉬는 시간에 혼자라서 외로웠어요.', '나도 같이 그림 그리고 싶었어요.'],
+  },
+  {
+    id: 'want-alternate', grade: '초등학교 1학년', entry: 'free', tag: 'feelings-lonely',
+    messages: ['쉬는 시간에 나만 혼자였어요.', '다른 애들이랑 그림 그려 보면 좋겠다고 생각했어요.'],
+  },
+  {
+    id: 'reply-alternate', grade: '중학교 2학년', entry: 'free', tag: 'friends-messages', skipQuote: true,
+    messages: ['친구가 톡을 읽고 아무 말이 없어요.', '내가 먼저 또 톡 보내고 싶진 않아요.'],
+  },
+  {
+    id: 'mixed', grade: '중학교 2학년', entry: 'free', skipQuote: true, maxMinutes: 1,
+    messages: ['학교 발표도 떨리는데 친구가 답장도 안 해서 신경 쓰여요.', '1분만 쓸 수 있어요.'],
+  },
+  {
+    id: 'mixed-turns', grade: '중학교 1학년', entry: 'free', tag: 'family-unheard', skipQuote: true,
+    messages: ['내일 발표할 생각을 하면 떨려요.', '그리고 엄마가 제 말을 끊어서 더 답답해요.'],
+  },
+  {
+    id: 'hypothetical', grade: '중학교 1학년', entry: 'free', tag: 'school-presentation',
+    messages: ['학교 발표에서 친구가 웃을까 봐 걱정돼요.'],
   },
 ];

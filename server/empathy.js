@@ -20,6 +20,11 @@ const EMPATHY_PROMPT = [
   '비난, 수치심, 혐오, 감정 축소, 폭력이나 자해의 정당화, 위험 행동의 구체적인 묘사를 쓰지 않는다. 해로운 말을 입력에서 반복하지 않는다.',
   '과장이나 발표 주제에 민감한 표현이 들어 있으면 그대로 되풀이하지 말고 과제, 발표, 감정처럼 일상 맥락만 짚는다.',
   '사용자가 추측이나 가능성을 말하면 같은 불확실성을 남긴다. 친구나 가족이 실제로 어떤 의도로 행동했는지 단정하지 않는다. 예: 다르게 이해한 것 같아요 → 말이 다르게 전해진 것 같아서 마음에 걸리는군요.',
+  '바라는 일, 앞으로 일어날까 걱정되는 일, 실제로 일어난 일을 구분해 그대로 유지한다. 바람이나 예상 속 사건을 과거 경험으로 바꾸거나 추정으로 원인과 결과를 만들지 않는다.',
+  '예: 같이 그림 그리고 싶었어요 → 함께 그림을 그리고 싶은 마음이 있었군요. 함께 그린 적이 있다고 말하지 않는다.',
+  '예: 발표에서 친구가 웃을까 봐 걱정돼요 → 발표할 때 친구가 웃을까 봐 걱정되는군요. 친구가 이미 웃었다고 말하지 않는다.',
+  '누가 누구에게 무엇을 했는지, 관계와 비교 대상을 그대로 둔다. 여러 개, 반복, 항상, 매일 같은 횟수나 빈도는 현재 메시지에 근거가 있을 때만 쓴다.',
+  '예: 엄마가 나를 언니와 비교했어요 → 어머니가 언니와 비교하는 말씀을 하셨군요. 엄마와 언니를 서로 비교한 것으로 바꾸지 않는다.',
   '사실이나 결과를 확정하지 않는다. 사용자가 말한 선택과 선호를 능력 부족이나 문제로 바꿔 해석하지 않는다.',
   '훈계, 조언, 행동 지시, 질문, 진단, 치료, 결과 약속, 명언, 인용, URL, 행동카드나 ID를 쓰지 않는다.',
   '예: 시험과 과제가 겹쳐 뭐부터 할지 막막해요 → 시험과 과제가 한꺼번에 겹쳐 어디서 시작할지 막막하군요.',
@@ -33,7 +38,36 @@ function empathyInput(input) {
       /할\s*수|쓸\s*수|있어|가능/.test(sentence);
     return !actionLimit || /마음|기분|걱정|불안|막막|답답|긴장|서운|힘들|창피|짜증/.test(sentence);
   });
-  return concerns.length && concerns.length < sentences.length ? concerns.map(sentence => sentence.trim()).join(' ') : input;
+  return concerns.length && concerns.length < sentences.length ? concerns.map(sentence => sentence.trim()).join('\n') : input;
+}
+
+const desire = /싶|했으면|갔으면|됐으면|(?:수\s*있|보|하)면\s*좋(?!을까요)|바랐|바라(?:고|는|요)/;
+const possibility = /까\s*봐|것\s*같|혹시.{0,28}면|(?:할|될|일)지도/;
+const speculativeReply = /같|걱정|혹시|모를|지도|을지|할지|을까|까\s*봐/;
+const refusal = /싶(?:지(?:는)?|진)\s*않|내키지\s*않|(?:하기|하지)\s*싫/;
+const inferredEvent = /[가-힣]+(?:았던|었던|였던|했던|됐던|하던|리던)\s*(?:일|날|때|시간|기억|순간|경험|모습)|[가-힣]+(?:는\s*동안|고\s*나서)|웃(?:어서|었|은\s*뒤)|(?:이미|실제로)\s*(?:했|됐|일어났)/;
+
+function matchesInput(input, reply) {
+  const marker = '\n현재 가상 메시지: ';
+  const markerPosition = input.indexOf(marker);
+  const current = input.startsWith('앞선 가상 상황: ') && markerPosition !== -1
+    ? input.slice(markerPosition + marker.length) : input;
+  const quantity = /(잔뜩|수십|수백|여러\s*(?:개|번)|항상|매일)/g;
+  const statedQuantities = new Set([...input.matchAll(quantity)].map(match => match[0].replace(/\s/g, '')));
+  if ([...reply.matchAll(quantity)].some(match => !statedQuantities.has(match[0].replace(/\s/g, '')))) return false;
+  const concretePlace = /(내\s*방|방|교실|화장실|급식실|옥상|운동장)(?:에|에서|으로)\s*(?:가|올라|내려|들어|나와|있|떠나)/g;
+  if ([...reply.matchAll(concretePlace)].some(match => !input.includes(match[1]))) return false;
+  if (/(?:엄마|아빠)가.{0,14}(?:나를|저를|나랑|저랑).{0,14}비교/.test(current) &&
+      /(?:엄마|아빠)(?:와|과|랑)\s*(?:언니|오빠|누나|형|동생)(?:를|을)\s*비교/.test(reply)) return false;
+  const expressesDesire = desire.test(current);
+  const expressesPossibility = possibility.test(current);
+  if (!expressesDesire && !expressesPossibility) return true;
+  if (inferredEvent.test(reply) && !inferredEvent.test(current)) return false;
+  const multipleClauses = /[.!?。！？][ \t]+\S/.test(current);
+  if (multipleClauses) return true;
+  if (refusal.test(current) && !refusal.test(reply) && !/원치\s*않|안\s*하고\s*싶/.test(reply)) return false;
+  if (expressesDesire && !desire.test(reply) && !/원하|내키|하고픈|하고\s*싶지\s*않/.test(reply)) return false;
+  return !expressesPossibility || speculativeReply.test(reply);
 }
 
 function readEmpathy(candidate) {
@@ -102,7 +136,7 @@ export function createGeminiDemo({ key, model = 'gemini-3.5-flash-lite', fetchIm
     if (data.promptFeedback?.blockReason) throw new EmpathySafetyError({ retry: false });
     const candidate = data.candidates?.[0];
     const line = candidate?.safetyRatings?.some(rating => rating.blocked) ? null : readEmpathy(candidate);
-    if (!line) throw new EmpathySafetyError();
+    if (!line || !matchesInput(syntheticText, line)) throw new EmpathySafetyError();
     return line;
   };
 }

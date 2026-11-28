@@ -5,6 +5,7 @@ import { createStore } from './storage.js';
 import { createGeminiQueue } from './gemini-queue.js';
 import { publicHelp, scenarios, validateCatalog, validateManagedCatalog } from './catalog.js';
 import { template } from './empathy.js';
+import { quoteKey } from './recommendation-content.js';
 import { replyToConversation } from './conversation.js';
 import { safetyEmpathy, shouldShowSupport } from './safety.js';
 import { koreanDate, summarizeRecords } from './record-summary.js';
@@ -131,7 +132,7 @@ const situationPatterns = [
   ['school', 'presentation', /발표|발표문/],
   ['school', 'results', /시험\s*결과|성적표|시험\s*점수|성적이\s*(?:떨어|내려|나왔)|등수/],
   ['school', 'workload', /과제.{0,18}(?:겹쳐|쌓여|몰려|너무\s*많)|숙제.{0,18}(?:겹쳐|쌓여|몰려|너무\s*많)/],
-  ['friends', 'messages', /(?:친구|단톡방).{0,30}(?:답장|읽씹)|(?:카톡|메시지|문자).{0,15}(?:답장|읽씹)/],
+  ['friends', 'messages', /(?:친구|단톡방).{0,30}(?:답장|읽씹|읽고.{0,12}(?:아무\s*말|말이\s*없))|(?:톡|메시지|문자).{0,15}(?:답장|읽씹)/],
   ['friends', 'distance', /친구.{0,25}(?:멀어졌|전학|보고\s*싶|멀리\s*이사)/],
   ['school', 'focus', /집중(?:이|을)?\s*(?:안\s*돼|못\s*하|잘\s*안|흐트러)|읽어도.{0,14}(?:눈에\s*안|머리에\s*안)/],
   ['friends', 'pressure', /(?:친구|애들).{0,25}(?:억지로|따라하라고|같이\s*하라고|나만\s*안\s*하면|싫은데.{0,8}하래)/],
@@ -139,24 +140,26 @@ const situationPatterns = [
   ['feelings', 'sleep', /잠이\s*(?:잘\s*)?안\s*와|잠들기\s*(?:어려|힘들)|누우면.{0,18}(?:생각|걱정)/],
   ['feelings', 'noise', /시끄러|소음|소리가\s*너무\s*커|사람이\s*많아서.{0,15}힘들/],
   ['feelings', 'energy', /아무것도\s*하기\s*싫|움직일\s*힘이\s*없|기운이\s*하나도\s*없|몸이\s*축\s*처져/],
-  ['feelings', 'lonely', /외로|아무도\s*나랑\s*(?:안\s*놀|말\s*안)|혼자라서.{0,12}(?:심심|허전|쓸쓸)/],
+  ['feelings', 'lonely', /외로|아무도\s*나랑\s*(?:안\s*놀|말\s*안)|혼자라서.{0,12}(?:심심|허전|쓸쓸)|쉬는\s*시간.{0,12}(?:나만|저만)\s*혼자/],
 ];
 
 function explainedContext(text) {
   const normalized = text.normalize('NFKC');
   const topicMatches = [
-    ['friends', /친구|교우/], ['school', /학교|시험|공부|수업|과제/], ['family', /가족|부모님|동생/],
+    ['friends', /친구|교우/], ['school', /학교|시험|공부|수업|과제/], ['family', /가족|부모님|엄마|아빠|동생/],
   ].filter(([, terms]) => terms.test(normalized));
   const situations = situationPatterns.filter(([, , terms]) => terms.test(normalized));
   const [situationTopic, situation] = situations[0] ?? [];
-  const clearSituation = situations.every(([topic]) => topic === situationTopic);
+  const singleSituation = situations.length === 1;
+  const mixed = situations.length > 1 || (topicMatches.length > 1 && !singleSituation);
   const timeLimits = [...normalized.matchAll(/(\d{1,3})\s*분\s*(?:이내|이하|미만|밖에|정도만|만\s*(?:있|쓸|가능|할\s*수))/g)]
     .map(match => Math.max(0, Number(match[1]) - Number(match[0].endsWith('미만'))));
   return {
-    situationTopic: clearSituation ? situationTopic : null,
-    contextTag: clearSituation && situation ? `${situationTopic}-${situation}` : null,
+    mixed,
+    situationTopic: singleSituation ? situationTopic : null,
+    contextTag: singleSituation ? `${situationTopic}-${situation}` : null,
     skipQuote: situations.some(([, kind]) => kind === 'exclusion' || kind === 'comparison'),
-    topicId: clearSituation && situationTopic && (situationTopic === 'feelings' || topicMatches.length === 0 || topicMatches.some(([topic]) => topic === situationTopic))
+    topicId: mixed ? null : situationTopic && (situationTopic === 'feelings' || topicMatches.length === 0 || topicMatches.some(([topic]) => topic === situationTopic))
       ? situationTopic : topicMatches.length === 1 ? topicMatches[0][0] :
       topicMatches.length === 0 && /(?:마음|기분)이\s*(?:(?:좀|조금|너무)\s*)?복잡|기운이\s*없/.test(normalized) ? 'feelings' : null,
     maxMinutes: timeLimits.length ? Math.min(...timeLimits) : null,
@@ -273,7 +276,7 @@ export function createOngiBackend({ secret, database, catalog, demo = false, gem
     if (action === 'reflect') return json(res, 200, { state: 'reflection', draft: previous.draft });
     if (action === 'recommend') {
       const context = await prepareRecommendation({
-        mode: 'conversation', revision, constraints: previous.context, includeQuote: !previous.skipQuote,
+        mode: 'conversation', revision, constraints: previous.context, includeQuote: !previous.skipQuote && !previous.mixed, quotes: data.quotes,
       });
       return json(res, 200, await ready(context, null, owner));
     }
@@ -299,11 +302,16 @@ export function createOngiBackend({ secret, database, catalog, demo = false, gem
       restOnly: current.restOnly || priorContext?.restOnly === true,
     };
     const skipQuote = current.skipQuote || (sameTopic && previous.skipQuote) || false;
+    const mixed = Boolean(current.mixed || previous?.mixed ||
+      (priorContext?.topicId && current.topicId && priorContext.topicId !== current.topicId) ||
+      (priorContext?.contextTag && current.contextTag && priorContext.contextTag !== current.contextTag));
     const { reply, question, emotion, draft } = replyToConversation({ text, topic, context, previous });
     const conversationToken = security.pack('conversation', {
-      owner, context, skipQuote, emotion, draft, turn: Math.min((previous?.turn ?? 0) + 1, 3),
+      owner, context, skipQuote, mixed, emotion, draft, turn: Math.min((previous?.turn ?? 0) + 1, 3),
     }, CONVERSATION_SECONDS);
+    const onlyTime = text && /^\s*(?:지금은?\s*)?\d{1,3}\s*분\s*(?:만|밖에)\s*(?:쓸\s*수\s*)?있어(?:요)?[.!]?$/u.test(text);
     const response = { state: 'message', reply: { kind: 'template', text: reply }, question, conversationToken };
+    if (onlyTime) return json(res, 200, { ...response, reply: { kind: 'template', text: '쓸 수 있는 시간에 맞춰 볼게요.' }, question: null });
     if (!text || body.synthetic !== true || !geminiQueue) return json(res, 200, response);
 
     await allowDemoRequest(req);
@@ -316,10 +324,13 @@ export function createOngiBackend({ secret, database, catalog, demo = false, gem
     if (!res.destroyed) return await respondToJob(res, waited, owner);
   }
 
-  async function prepareRecommendation({ mode, revision, constraints, includeQuote, vary = true, initialExcluded = [], round = 0 }) {
+  async function prepareRecommendation({ mode, revision, constraints, includeQuote, quotes, vary = true, initialExcluded = [], round = 0 }) {
+    const { contextTag } = constraints;
+    const allowedQuotes = includeQuote && contextTag ? new Set(quotes
+      .filter(entry => entry.contextTags?.includes(contextTag)).map(quoteKey)) : undefined;
     const [cards, quote] = await Promise.all([
       recommendationContent.findCards(revision, constraints, initialExcluded, round),
-      includeQuote ? recommendationContent.findQuote(revision, constraints.topicId, vary) : null,
+      includeQuote ? recommendationContent.findQuote(revision, constraints.topicId, vary, allowedQuotes) : null,
     ]);
     return { mode, revision, round, initialExcluded, constraints, choices: cards.map(publicCard), quote };
   }
@@ -403,7 +414,7 @@ export function createOngiBackend({ secret, database, catalog, demo = false, gem
       const context = explainedContext(rawText);
       topicId ??= topics.has(context.topicId) ? context.topicId : null;
       if (topicId === context.situationTopic) contextTag = context.contextTag;
-      skipQuote = context.skipQuote;
+      skipQuote = context.skipQuote || context.mixed;
       if (context.maxMinutes !== null) maxMinutes = Math.min(maxMinutes ?? Infinity, context.maxMinutes);
       indoorsOnly ||= context.indoorsOnly;
       easyOnly ||= context.easyOnly;
@@ -413,7 +424,7 @@ export function createOngiBackend({ secret, database, catalog, demo = false, gem
     const constraints = { topicId, maxMinutes, indoorsOnly, easyOnly, restOnly, contextTag };
     const context = await prepareRecommendation({
       mode, revision, constraints, initialExcluded, round,
-      includeQuote: !skipQuote && ['text', 'topic', 'demo'].includes(mode), vary: !body.scenarioId,
+      includeQuote: !skipQuote && ['text', 'topic', 'demo'].includes(mode), quotes: data.quotes, vary: !body.scenarioId,
     });
     if (mode !== 'demo') return json(res, 200, await ready(context, empathy, owner));
 

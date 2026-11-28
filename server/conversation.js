@@ -41,7 +41,14 @@ export function replyToConversation({ text, topic, context, previous }) {
   const priorEmotion = previous?.context.topicId === context.topicId &&
     emotions.find(([id]) => id === previous?.emotion);
   const newSituation = situation && context.contextTag !== previous?.context.contextTag;
-  const reply = partial.test(text ?? '') ? '지금 다 설명하지 않아도 괜찮아요.' :
+  const decliningContact = context.contextTag === 'friends-messages' &&
+    /(?:톡|연락|답장|보내).{0,14}싶(?:지(?:는)?|진)\s*않/.test(text ?? '');
+  const drawingWish = context.contextTag === 'feelings-lonely' &&
+    /(?:같이|함께|랑|와).{0,16}그림.{0,17}(?:그리(?:고|면)\s*싶|그려\s*보면\s*좋)/.test(text ?? '') &&
+    !/싶(?:지(?:는)?|진)\s*않|싫/.test(text ?? '');
+  const reply = drawingWish ? '같이 그림을 그리고 싶은 마음이 있었군요.' :
+    decliningContact ? '지금은 먼저 연락을 보내고 싶지 않군요.' :
+    partial.test(text ?? '') ? '지금 다 설명하지 않아도 괜찮아요.' :
     feelingText ?? (newSituation ? situation[0] : priorEmotion?.[2] ?? situation?.[0] ?? topic?.empathy ?? template);
   const question = partial.test(text ?? '') || (previous?.turn ?? 0) >= 2 ? null :
     newSituation ? situation[1] : previous ? '그중에서 지금 더 이야기하고 싶은 부분이 있어요?' :

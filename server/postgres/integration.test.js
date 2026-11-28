@@ -114,7 +114,12 @@ test('separate PostgreSQL instances share queued jobs, quota, results, and sessi
   })).json();
   assert.equal(focused.state, 'ready');
   assert.ok(focused.cards.every(card => card.id.startsWith('feelings-sleep-')));
-  assert.ok(demoCatalog.quotes.some(quote => quote.text === focused.quote.text && quote.topicIds.includes('feelings')));
+  assert.ok(demoCatalog.quotes.some(quote => quote.text === focused.quote.text && quote.contextTags?.includes('feelings-sleep')));
+  const unmatched = await (await b('/api/v1/recommendations', cookie, 'POST', {
+    mode: 'text', text: '친구가 톡을 읽고 아무 말이 없어요.',
+  })).json();
+  assert.equal(unmatched.quote, null);
+  assert.ok(unmatched.cards.every(card => card.id.startsWith('friends-messages-')));
   const fallback = await (await a('/api/v1/conversation', cookie, 'POST', {
     action: 'message', synthetic: true, text: '연동 오류를 재현하는 가상 발표 사례예요.',
   })).json();
@@ -219,4 +224,43 @@ test('Vercel backend runs the public contract and protects deployed demo routes'
     return cookie;
   }));
   assert.equal(new Set(sessions).size, 50);
+});
+
+test('PostgreSQL conversation returns a template when the shared quota cannot reopen in time', { skip: !databaseUrl }, async t => {
+  const pool = openPostgres(databaseUrl);
+  const scope = newScope('demo');
+  const background = [];
+  let providerCalls = 0;
+  t.after(async () => {
+    await Promise.allSettled(background);
+    await clean(pool, [scope]);
+    await pool.end();
+  });
+  await installSchema(pool);
+  await seedCatalog(pool, scope, demoCatalog, true);
+  const backend = await client(t, {
+    secret, demo: true, publicOrigin: origin,
+    geminiInlineMs: 100, geminiDeadlineMs: 3000, geminiRequestsPerMinute: 1,
+    externalStorage: createPostgresStore(pool, scope, security),
+    geminiDemo: async () => { providerCalls++; return '발표가 마음에 걸리는군요.'; },
+    queueFactory: options => createPostgresQueue(pool, scope, security, options, promise => background.push(promise)),
+  });
+  const cookie = (await backend('/api/v1/bootstrap')).headers.get('set-cookie').split(';')[0];
+  const body = { action: 'message', text: '발표 생각하면 떨려요.', synthetic: true };
+  const finish = async request => {
+    let result = await (await request).json();
+    for (let attempt = 0; attempt < 30 && result.state === 'pending'; attempt++) {
+      await delay(10);
+      result = await (await backend(result.statusPath, cookie)).json();
+    }
+    return result;
+  };
+  const first = await finish(backend('/api/v1/conversation', cookie, 'POST', body));
+  assert.equal(first.reply.kind, 'generated');
+  const second = await finish(backend('/api/v1/conversation', cookie, 'POST', {
+    ...body, conversationToken: first.conversationToken,
+  }));
+  assert.equal(second.state, 'message');
+  assert.equal(second.reply.kind, 'template');
+  assert.equal(providerCalls, 1);
 });

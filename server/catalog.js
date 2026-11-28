@@ -77,6 +77,11 @@ export function validateCatalog(catalog, demo) {
           new Set(card.contextTags).size !== card.contextTags.length || !card.contextTags.every(id))))) {
     throw new Error('Invalid catalog cards');
   }
+  if (catalog.quotes.some(quote => quote?.contextTags !== undefined &&
+    (!Array.isArray(quote.contextTags) || !quote.contextTags.every(id) ||
+      new Set(quote.contextTags).size !== quote.contextTags.length))) {
+    throw new Error('Invalid quote contexts');
+  }
   for (const quote of catalog.quotes.filter(item => item?.approved === true)) {
     const url = URL.parse(String(quote.sourceUrl));
     if (!label(quote.text) || !label(quote.sourceLabel) || url?.protocol !== 'https:') {
@@ -125,7 +130,7 @@ export function validateManagedCatalog(catalog, publish) {
       catalog.topics.some(item => !only(item, ['id', 'label', 'empathy'])) ||
       catalog.cards.some(item => !only(item, ['id', 'title', 'category', 'categoryLabel', 'minutes', 'location',
         'description', 'easierAlternative', 'stopInstruction', 'topicIds', 'contextTags', 'difficulty', 'approved', ...sourceFields])) ||
-      catalog.quotes.some(item => !only(item, ['text', 'approved', 'topicIds', ...sourceFields])) ||
+      catalog.quotes.some(item => !only(item, ['text', 'approved', 'topicIds', 'contextTags', ...sourceFields])) ||
       !only(catalog.help, ['title', 'message', 'steps', 'links', 'review']) ||
       catalog.help.steps.some(item => !only(item, ['title', 'body']))) {
     throw new Error('지원하지 않는 카탈로그 필드가 있어요.');
