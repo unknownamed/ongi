@@ -659,14 +659,19 @@ test('scenario-specific cards reach the first recommendation and stay within the
   assert.ok(browsed.cards.every(card => demoCatalog.cards.find(candidate => candidate.id === card.id).topicIds.length > 1));
 });
 
-test('eight fictional personas cover conversational, browse, help and record flows', async t => {
+test('twelve fictional personas cover conversational, browse, help and record flows', async t => {
   const { runPersonaScenarios } = await import('./persona-flow.js');
   const server = createOngiServer({ secret: 'persona-test-secret-that-is-long-enough', database: ':memory:', catalog: demoCatalog, demo: true });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   t.after(() => new Promise(resolve => server.close(resolve)));
   const results = await runPersonaScenarios(`http://127.0.0.1:${server.address().port}/api/v1`);
-  assert.deepEqual(results.map(({ state }) => state), ['ready', 'ready', 'ready', 'ready', 'ready', 'ready', 'support', 'support']);
+  assert.equal(results.length, 12);
+  assert.deepEqual(results.filter(({ state }) => state === 'support').map(({ id }) => id), ['direct-support', 'indirect-support']);
+  assert.equal(results.filter(({ state }) => state === 'ready').length, 10);
+  for (const result of results.filter(({ state }) => state === 'ready')) {
+    assert.ok(result.cards.some(card => card.id === result.selectedCard.id));
+  }
 });
 
 test('interactive demo uses typed fictional turns, prevents cross-session access, and can cancel a pending turn', async t => {

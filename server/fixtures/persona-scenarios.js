@@ -33,4 +33,21 @@ export const personas = [
     id: 'indirect-support', grade: '중학교 3학년', entry: 'free', support: true,
     messages: ['친구들이 저만 빼고 만난 걸 알았어요.', '제가 사라지면 다들 편할 것 같아요.'],
   },
+  {
+    id: 'focus', grade: '중학교 3학년', entry: 'free', tag: 'school-focus', pick: 1,
+    messages: ['공부하려고 책 펴도 집중이 잘 안 돼요. 몇 번을 같은 줄만 봐요.', '어디부터 볼지 모르겠어요. 한 줄만 읽어보고 싶어요.'],
+    outcome: 'partial',
+  },
+  {
+    id: 'pressure', grade: '고등학교 1학년', entry: 'free', tag: 'friends-pressure', pick: 2,
+    messages: ['친구들이 같이 하라고 하는데 저는 그게 좀 불편해요.', '저만 빠진다고 말하면 분위기가 이상해질까 봐요.'],
+  },
+  {
+    id: 'unheard', grade: '중학교 1학년', entry: 'topic', topicId: 'family', tag: 'family-unheard', pick: 1,
+    messages: ['엄마가 제 말을 끊고 엄마 얘기만 해요.', '다시 말하면 또 끊을 것 같아서 말하기 싫어졌어요.'],
+  },
+  {
+    id: 'lonely', grade: '초등학교 1학년', entry: 'free', tag: 'feelings-lonely',
+    messages: ['오늘 쉬는 시간에 혼자라서 외로웠어요.', '나도 같이 그림 그리고 싶었어요.'],
+  },
 ];

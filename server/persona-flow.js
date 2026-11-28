@@ -27,10 +27,12 @@ export async function runPersona(url, persona, { synthetic = false, authorizatio
   }
 
   const replies = [];
+  let topicOpening;
   let token;
   if (persona.entry === 'topic') {
     const first = await send('/conversation', { action: 'topic', topicId: persona.topicId });
     assert.equal(first.state, 'message');
+    topicOpening = { ...first.reply, question: first.question };
     token = first.conversationToken;
   }
   for (const [index, text] of persona.messages.entries()) {
@@ -42,13 +44,13 @@ export async function runPersona(url, persona, { synthetic = false, authorizatio
       assert.ok(!result.conversationToken && !result.cards && !result.quote);
       const help = await request(result.helpPath.replace('/api/v1', ''));
       assert.ok(help.steps.length > 0);
-      return { state: 'support', replies };
+      return { state: 'support', replies, support: { input: text, message: result.message } };
     }
     assert.equal(result.state, 'message');
     assert.ok(result.reply.text.length > 0);
     assert.ok(result.conversationToken);
     token = result.conversationToken;
-    replies.push({ text, ...result.reply, question: result.question });
+    replies.push({ input: text, ...result.reply, question: result.question });
   }
 
   let reflection;
@@ -67,17 +69,15 @@ export async function runPersona(url, persona, { synthetic = false, authorizatio
   if (persona.maxMinutes) assert.ok(cards.every(card => card.minutes <= persona.maxMinutes));
   if (persona.skipQuote || !token) assert.equal(quote, null);
   else assert.ok(quote.sourceUrl.startsWith('https://'));
-  const alternative = await send('/recommendations', { mode: 'reroll', recommendationToken });
-  assert.equal(alternative.state, 'ready');
-  assert.ok(alternative.cards.every(card => !cards.some(previous => previous.id === card.id)));
-  const card = await request('/cards/' + cards[0].id);
-  assert.equal(card.id, cards[0].id);
+  const selection = cards[persona.pick ?? 0];
+  const card = await request('/cards/' + selection.id);
+  assert.equal(card.id, selection.id);
   assert.ok(card.easierAlternative && card.stopInstruction);
   await request('/selections', 'POST', { cardId: card.id, recommendationToken }, 204);
   assert.equal((await request('/records')).items.length, 0);
   if (persona.outcome) {
     const input = { requestId: randomUUID(), cardId: card.id, outcome: persona.outcome, recommendationToken };
-    if (persona.outcome === 'partial') input.reflection = '처음에 할 말만 살짝 떠올려 봤어요.';
+    if (persona.outcome === 'partial') input.reflection = '부담이 적게 느껴지는 부분만 먼저 시도해 봤어요.';
     const record = await request('/records', 'POST', input, 201);
     assert.deepEqual(await request('/records', 'POST', input), record);
     assert.equal((await request('/records')).items.length, 1);
@@ -86,11 +86,20 @@ export async function runPersona(url, persona, { synthetic = false, authorizatio
     await request('/records/' + record.id, 'DELETE', undefined, 204);
     assert.equal((await request('/records')).items.length, 0);
   }
-  return { state: 'ready', replies, quote: quote?.text ?? null, cards: cards.map(({ title, minutes }) => ({ title, minutes })), draft: reflection?.draft, record: persona.outcome };
+  const alternative = await send('/recommendations', { mode: 'reroll', recommendationToken });
+  assert.equal(alternative.state, 'ready');
+  assert.ok(alternative.cards.every(card => !cards.some(previous => previous.id === card.id)));
+  return {
+    state: 'ready', topicOpening, replies, quote,
+    cards: cards.map(({ id, title, minutes }) => ({ id, title, minutes })),
+    selectedCard: { id: card.id, title: card.title, minutes: card.minutes },
+    alternateCards: alternative.cards.map(({ id, title, minutes }) => ({ id, title, minutes })),
+    draft: reflection?.draft, record: persona.outcome,
+  };
 }
 
-export async function runPersonaScenarios(url, options) {
+export async function runPersonaScenarios(url, options, selectedPersonas = personas) {
   const results = [];
-  for (const persona of personas) results.push({ id: persona.id, grade: persona.grade, ...await runPersona(url, persona, options) });
+  for (const persona of selectedPersonas) results.push({ id: persona.id, grade: persona.grade, ...await runPersona(url, persona, options) });
   return results;
 }
