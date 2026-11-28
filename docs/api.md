@@ -1,5 +1,7 @@
 # 온기 PC 웹 API v1
 
+화면 연동 순서와 화면 상태 처리는 [프론트 작업자 인계](frontend-handoff.md)를 따른다.
+
 PC Figma의 홈, 고민 입력, 주제 선택, 공감과 한 문장, 행동카드, 행동 시도, 선택 기록, 도움 안내의 통신 규격이다. 기계 판독용 정의는 [OpenAPI](openapi.json)에 있다. 외부 DB·공유 대기열을 쓰는 배포는 [Vercel 인계](vercel.md)를 따른다. [시연 결과와 Vercel 인계 검토](demo-audit.md)에서 PC 화면별 통합 상태를 확인할 수 있다.
 
 | 화면 | 요청 | 프론트 처리 |
@@ -27,7 +29,7 @@ PC Figma의 홈, 고민 입력, 주제 선택, 공감과 한 문장, 행동카�
 - `support`는 일반 추천을 중단하고 도움 화면을 열라는 신호다. `message`를 먼저 표시하고 `helpPath`를 연결한다. 안내를 진단이나 위기 확정으로 표시하지 않는다. 일반 추천 카드, 공감과 명언은 생략한다.
 - 네트워크 오류나 `503`에서는 입력을 메모리에 유지하고 다시 시도할 수 있게 한다. 성공, 도움 분기, 종료 시 입력 화면 상태를 지운다. 요청을 연속 제출하지 않고 취소 시 진행 중인 요청을 취소하거나 늦게 돌아온 응답을 무시한다.
 
-서버는 고민 원문을 기록하지 않는다. 일반 사용자 경로의 고민 원문은 서버 내부에서만 처리한다. 일반 사용자 경로는 `kind: "template"`을 반환하고 프론트에서는 ‘온기의 공감’으로 표시한다. 성인 개발자용 로컬 시연에서만 가상 입력을 Gemini로 보내며, 생성된 공감 문구에는 `kind: "generated"`를 표시한다. Gemini는 `empathy` 한 문장만 생성한다. `quote`는 주제별 명언 테이블에서, `cards`는 주제·시간·장소·난이도 조건에 맞는 행동카드 테이블에서 별도로 조회한다. 명언이 없으면 해당 필드만 `null`이다. 현재 Google Gemini Developer API는 18세 미만 대상 서비스에 적용하지 않는다. [공식 약관](https://ai.google.dev/gemini-api/terms)
+서버는 고민 원문을 기록하지 않는다. 일반 사용자 경로의 고민 원문은 서버 내부에서만 처리한다. 일반 사용자 경로는 `kind: "template"`을 반환하고 프론트에서는 ‘온기의 공감’으로 표시한다. 성인 개발자용 로컬 또는 보호된 배포 시연에서만 가상 입력을 Gemini로 보내며, 생성된 공감 문구에는 `kind: "generated"`를 표시한다. Gemini는 `empathy` 한 문장만 생성한다. `quote`는 주제별 명언 테이블에서, `cards`는 주제·시간·장소·난이도 조건에 맞는 행동카드 테이블에서 별도로 조회한다. 명언이 없으면 해당 필드만 `null`이다. 현재 Google Gemini Developer API는 18세 미만 대상 서비스에 적용하지 않는다. [공식 약관](https://ai.google.dev/gemini-api/terms)
 
 ## 예시
 
@@ -71,7 +73,7 @@ PC Figma의 홈, 고민 입력, 주제 선택, 공감과 한 문장, 행동카�
 
 기본 동시 호출은 3건, 분당 호출은 15건, 실행 중과 대기를 합친 큐 용량은 50건이다. 최초 응답에서 최대 850ms를 기다린 뒤 대기 상태를 반환한다. 큐의 전체 기한은 5분이고 Gemini 단일 호출 제한 시간은 최대 4초다. Google이 429를 반환할 경우 `Retry-After` 또는 기본 60초를 적용해 남은 기한 안에서 다시 호출한다.
 
-`GEMINI_MAX_CONCURRENT`, `GEMINI_REQUESTS_PER_MINUTE`, `GEMINI_QUEUE_SIZE`, `GEMINI_INLINE_MS`, `GEMINI_QUEUE_DEADLINE_MS`로 조정한다. 15 RPM 그대로 빈 큐에 50건이 한꺼번에 들어오면 마지막 묶음은 빨라도 약 3분 뒤 시작한다. 큐의 수용량과 사용자에게 보장 가능한 응답 시간은 별개이며, 실제 동시 사용 계획에 맞춰 [Google AI Studio의 프로젝트 한도](https://aistudio.google.com/rate-limit)와 배포 환경을 확인한다. 여러 프로세스가 하나의 프로젝트 할당량을 공유하므로 이 프로토타입 큐는 단일 프로세스에서 운영한다. 테스트는 모의 Gemini로 50개 세션이 생성 응답을 받고 각자 기록을 저장·조회하는 흐름을 검증한다.
+`GEMINI_MAX_CONCURRENT`, `GEMINI_REQUESTS_PER_MINUTE`, `GEMINI_QUEUE_SIZE`, `GEMINI_INLINE_MS`, `GEMINI_QUEUE_DEADLINE_MS`로 조정한다. 15 RPM 그대로 빈 큐에 50건이 한꺼번에 들어오면 마지막 묶음은 빨라도 약 3분 뒤 시작한다. 큐의 수용량과 사용자에게 보장 가능한 응답 시간은 별개이며, 실제 동시 사용 계획에 맞춰 [Google AI Studio의 프로젝트 한도](https://aistudio.google.com/rate-limit)와 배포 환경을 확인한다. 로컬 시연의 메모리 큐는 단일 프로세스에서 운영한다. Vercel 시연은 PostgreSQL의 공유 큐에서 호출량을 조정한다. 테스트는 모의 Gemini로 50개 세션이 생성 응답을 받고 각자 기록을 저장·조회하는 흐름을 검증한다.
 
 ## 운영자 API
 
