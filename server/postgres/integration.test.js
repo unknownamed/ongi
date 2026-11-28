@@ -58,7 +58,8 @@ test('separate PostgreSQL instances share queued jobs, quota, results, and sessi
     secret, demo: true, publicOrigin: origin,
     geminiInlineMs: 10, geminiConcurrency: 1, geminiRequestsPerMinute: 5, geminiDeadlineMs: 3000,
     externalStorage: createPostgresStore(pool, scope, security),
-    geminiDemo: async () => {
+    geminiDemo: async input => {
+      if (input.includes('연동 오류')) throw Object.assign(new Error('unavailable'), { status: 403 });
       attempts++;
       await delay(40);
       if (attempts === 1) throw Object.assign(new Error('temporary failure'), { status: 503 });
@@ -108,6 +109,28 @@ test('separate PostgreSQL instances share queued jobs, quota, results, and sessi
   const cancelledPath = (await cancelled.json()).statusPath;
   assert.equal((await b(cancelledPath, cookie, 'DELETE')).status, 204);
   assert.equal((await a(cancelledPath, cookie)).status, 404);
+  const focused = await (await b('/api/v1/recommendations', cookie, 'POST', {
+    mode: 'text', text: '누우면 생각이 많고 잠이 안 와요.',
+  })).json();
+  assert.equal(focused.state, 'ready');
+  assert.ok(focused.cards.every(card => card.id.startsWith('feelings-sleep-')));
+  assert.ok(demoCatalog.quotes.some(quote => quote.text === focused.quote.text && quote.topicIds.includes('feelings')));
+  const fallback = await (await a('/api/v1/conversation', cookie, 'POST', {
+    action: 'message', synthetic: true, text: '연동 오류를 재현하는 가상 발표 사례예요.',
+  })).json();
+  let reply = fallback;
+  for (let attempt = 0; reply.state === 'pending' && attempt < 30; attempt++) {
+    await delay(25);
+    reply = await (await b(fallback.statusPath, cookie)).json();
+  }
+  assert.equal(reply.state, 'message');
+  assert.equal(reply.reply.kind, 'template');
+  const suggested = await (await b('/api/v1/conversation', cookie, 'POST', {
+    action: 'recommend', conversationToken: reply.conversationToken,
+  })).json();
+  assert.ok(suggested.cards.every(card => card.id.startsWith('school-presentation-')));
+
+
 });
 
 test('SQLite migration preserves encrypted record identity and catalog order', { skip: !databaseUrl }, async t => {
@@ -167,6 +190,8 @@ test('Vercel backend runs the public contract and protects deployed demo routes'
   const access = await demo('/api/v1/bootstrap', null, 'GET', undefined, { authorization: basic });
   assert.equal(access.status, 200);
   assert.match(access.headers.get('set-cookie'), /; Secure/);
+  assert.equal((await demo('/api/v1/conversation', access.headers.get('set-cookie').split(';')[0], 'POST',
+    { action: 'message', text: '오늘 좀 답답해요.' })).status, 401);
 
   const admin = { authorization: 'Bearer ' + env.ONGI_ADMIN_TOKEN };
   const history = await backends[0]('/api/v1/admin/catalog/revisions', null, 'GET', undefined, admin);

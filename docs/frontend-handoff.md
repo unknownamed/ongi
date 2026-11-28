@@ -13,10 +13,13 @@
 | 화면 또는 버튼 | 호출 | 프론트 동작 |
 | --- | --- | --- |
 | 첫 화면 | `GET /api/v1/bootstrap` | 익명 세션을 준비하고 주제와 입력 제한을 표시한다. |
-| 고민 보내기 | `POST /api/v1/recommendations` | `{ "mode": "text", "text": "시험 범위가 많아서 막막해요." }`를 보낸다. 결과가 올 때까지 중복 제출을 막는다. |
-| 주제 고르기 | 같은 POST | `{ "mode": "topic", "topicId": "school" }`을 보낸다. 주제 ID는 bootstrap에서 가져온다. |
-| 고민 없이 둘러보기 | 같은 POST | `{ "mode": "browse" }`를 보낸다. |
-| 다른 카드 보기 | 같은 POST | `{ "mode": "reroll", "recommendationToken": "현재 추천 토큰" }`을 보낸다. 성공하면 화면의 토큰을 새 토큰으로 교체한다. |
+| 고민 보내기 | `POST /api/v1/conversation` | `action: "message"`와 `text`를 보낸다. 후속 메시지에는 직전 `conversationToken`도 보낸다. |
+| 주제 고르기 | `POST /api/v1/conversation` | `action: "topic"`과 bootstrap의 `topicId`를 보낸다. |
+| 마음 정리 | `POST /api/v1/conversation` | `action: "reflect"`와 대화 토큰을 보내 초안을 받은 뒤 사용자에게 수정할 수 있게 한다. |
+| 행동카드 보기 | `POST /api/v1/conversation` | `action: "recommend"`와 대화 토큰을 보낸다. |
+| 바로 추천받기 | `POST /api/v1/recommendations` | 기존 `mode: "text"` 또는 `mode: "topic"`으로 대화 화면 없이 바로 추천받을 수 있다. |
+| 고민 없이 둘러보기 | `POST /api/v1/recommendations` | `{ "mode": "browse" }`를 보낸다. |
+| 다른 카드 보기 | `POST /api/v1/recommendations` | `{ "mode": "reroll", "recommendationToken": "현재 추천 토큰" }`을 보낸다. 성공하면 화면의 토큰을 새 토큰으로 교체한다. |
 | 카드 상세 보기 | `GET /api/v1/cards/{cardId}` | 카드 설명, 예상 시간, 위치, 더 쉬운 대안, 중단 문구를 표시한다. |
 | 이 카드 선택 | `POST /api/v1/selections` | `cardId`와 현재 `recommendationToken`을 보낸다. HTTP 204는 본문 없이 성공한 상태다. 카드 실행·중단과 건너뛰기는 화면 상태로 처리한다. |
 | 기록할래요 | `POST /api/v1/records` | 사용자가 명시적으로 저장하기를 눌렀을 때만 호출한다. |
@@ -29,11 +32,13 @@
 | `no_cards` | `message`를 표시하고 주제를 다시 고르거나 나갈 수 있게 한다. 응답에 공감이나 명언이 있으면 함께 표시할 수 있다. 카드 선택과 기록 저장은 비활성화한다. |
 | `support` | 일반 추천 흐름을 중단하고 `message`와 도움 안내를 표시한다. 화면에 남아 있는 이전 카드와 추천 토큰을 지우고 응답의 `helpPath`를 호출한다. |
 
+대화 화면은 `state: "message"`일 때 `reply.text`와 필요한 경우 `question`을 표시한 뒤 토큰을 교체한다. `state: "reflection"`의 `draft`는 편집할 수 있도록 표시한다. 만료·세션 불일치의 `INVALID_CONVERSATION`에서는 새 대화를 열 수 있게 한다. 화면 종료, 새 대화, 도움 전환 시 이전 대화 토큰과 텍스트를 정리한다.
+
 ## 추천 대기·조회·취소
 
-일반 추천은 최초 POST가 끝날 때까지 기다린다. 별도 상태 조회는 HTTP 202를 반환할 수 있는 보호된 성인 가상 시연에서 사용한다. 시연 버튼은 `bootstrap.demo?.geminiEnabled === true`일 때만 노출한다. 이 버튼은 가상 입력 전용이다.
+일반 추천은 최초 POST가 끝날 때까지 기다린다. 별도 상태 조회는 HTTP 202를 반환할 수 있는 보호된 성인 가상 시연에서 사용한다. 시연 버튼은 `bootstrap.demo?.geminiEnabled === true`일 때만 노출한다. 이 버튼은 가상 입력 전용이다. 자유 대화 시연에서는 개발자가 직접 만든 가상 테스트 문장을 보내고 `synthetic: true`를 추가한다.
 
-1. 추천을 보내면 대기 화면을 표시한다. 최초 POST가 `200`이면 그 응답의 `state`로 이동한다.
+1. 추천을 보내면 대기 화면을 표시한다. 최초 POST가 `200`이면 그 응답의 `state`로 이동한다. 가상 대화에서는 `message`와 새 토큰을 복원한다.
 2. `202 pending`이면 `statusPath`를 저장하고 `retryAfterSeconds`만큼 기다린 뒤 **같은 세션으로** `GET statusPath`를 호출한다. 또 `202`면 같은 방식으로 기다린다. 상태 조회 요청은 한 번에 하나만 진행한다.
 3. 조회에서 `200`이면 조회를 멈추고 응답의 `state`로 이동한다. `404`면 작업을 더 이상 조회할 수 없음을 알리고 새로 시작할 수 있게 한다. `503`이나 네트워크 오류가 나면 입력을 화면 메모리에 유지하고 사용자에게 재시도 버튼을 제공한다. 최초 요청이 `429`이면 `Retry-After`가 안내한 시간 뒤 재시도할 수 있게 한다.
 4. 취소하거나 화면을 나가면 다음 조회 예약을 지우고, 진행 중인 요청을 중단하거나 늦은 응답을 무시한다. `statusPath`를 받은 상태라면 `DELETE statusPath`를 한 번 보내고 204를 처리한다. 경로를 알기 전이라면 화면의 대기를 끝내고, 뒤늦게 `202` 응답을 받았다면 저장하지 말고 받은 경로로 취소를 보낸다. 취소한 요청의 답변이 새 화면을 덮지 않도록 요청 식별값을 비교한다.

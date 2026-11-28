@@ -6,7 +6,7 @@ Vercel 진입점은 `api/ongi.js`다. `vercel.json`은 기존 `/healthz`와 `/ap
 
 - 프론트 빌드와 이 백엔드를 같은 Vercel 프로젝트 루트에 둔다. 정적 프론트 또는 Vite 프로젝트에서는 루트의 `api/ongi.js`를 사용하는 구성이 기준이다. Next.js 프로젝트에 합칠 경우 같은 핸들러를 백엔드용 `pages/api/ongi.js`에서 다시 내보내고 해당 라우트로 rewrite를 연결한다. 기존 SPA 전체 경로 rewrite가 있으면 API와 health rewrite가 먼저 적용되도록 합친다. 실제 프론트 프레임워크가 확정된 다음 그 구성으로 프리뷰를 검증한다. [Vercel Node.js 함수](https://vercel.com/docs/functions/runtimes/node-js) · [Vercel rewrites](https://vercel.com/docs/routing/rewrites)
 - 외부 PostgreSQL의 SSL이 적용된 연결 URL을 Vercel에 연결한다. 여러 함수가 동시에 연결하므로 제공자가 지원하는 풀링 URL을 사용한다. Vercel 마켓플레이스의 Postgres 제공자도 사용할 수 있다. [Vercel의 외부 Postgres 연결](https://vercel.com/docs/postgres)
-- 최초 배포 전에 PostgreSQL 스키마와 카탈로그를 준비한다. 아래 운영 변수와 마이그레이션을 사용한다.
+- 최초 배포 전에 PostgreSQL 스키마와 카탈로그를 준비한다. 기존 시연 DB를 갱신할 때도 새 대화 작업 설정을 추가하는 마이그레이션을 적용한다. 아래 운영 변수와 마이그레이션을 사용한다.
 
 | 환경 변수 | 값 |
 | --- | --- |
@@ -37,7 +37,7 @@ npm run db:migrate -- --from-sqlite /경로/ongi.sqlite
 
 대기 작업, 소유 세션, 실행 임대, 결과와 호출량은 PostgreSQL에 저장된다. 요청을 접수한 함수와 상태를 조회하는 함수가 달라도 같은 결과를 돌려준다. Gemini는 기존과 같이 `202`와 `Location`, `Retry-After`를 사용한다. 각 호출은 실행 가능한 작업 하나를 가져오며 Vercel의 `waitUntil`과 후속 상태 조회가 처리 기회를 제공한다. 프리뷰 흐름에는 별도 상시 워커가 필요하지 않다. 함수가 갑자기 종료되면 임대가 끝난 작업을 이후 요청에서 다시 가져올 수 있으며, 완료 저장 시 임대 소유자를 확인한다. 요청과 조회가 모두 멈춘 동안에는 진행이 보장되지 않고, 유효한 작업은 다음 요청에서 다시 처리할 수 있다. [Vercel의 waitUntil](https://vercel.com/docs/functions/functions-api-reference/vercel-functions-package#waituntil)
 
-호출량 제한과 공급자의 429 대기는 DB에서 공유한다. Gemini 일시 장애와 안전 검사 실패의 재시도, 소유자에게만 허용하는 조회·취소도 유지한다. 가상 입력과 생성 결과는 암호화해서 넣고 작업을 완료·취소하거나 만료 처리하면 입력을 지운다. 완료 결과는 5분 동안 조회할 수 있다. 이 대기열은 성인 개발자의 가상 시연에만 사용한다. 공개 청소년 경로는 고정 공감 문구와 검수된 카탈로그를 사용한다.
+호출량 제한과 공급자의 429 대기는 DB에서 공유한다. Gemini 일시 장애와 안전 검사 실패의 재시도, 소유자에게만 허용하는 조회·취소도 유지한다. 직접 만든 가상 테스트 문장도 공감 대화에서 사용할 수 있다. 같은 작업의 조회·취소를 재사용하고 공감 생성에 실패한 대화는 문맥에 맞는 서버 문구를 돌려준다. 가상 입력과 생성 결과는 암호화해서 넣고 작업을 완료·취소하거나 만료 처리하면 입력을 지운다. 완료 결과는 5분 동안 조회할 수 있다. 이 대기열은 성인 개발자의 가상 시연에만 사용한다. 일반 사용자 경로는 외부 생성 호출 없이 서버의 공감 문구를 이어가고 운영자가 게시한 카탈로그를 사용한다.
 
 ## 프리뷰 확인
 

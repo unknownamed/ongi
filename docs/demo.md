@@ -15,3 +15,5 @@
 
 - 《도덕경》 64장 「千里之行，始於足下」와 《논어》 자로 23장 「君子和而不同」은 보호기간이 만료된 고전 원문이다. 한국어 문구는 온기에서 옮겼으며 현대 번역본과 주석은 사용하지 않았다. [도덕경 원문](https://zh.wikisource.org/wiki/道德真經註疏/6) · [논어 원문](https://zh.wikisource.org/zh-hant/論語註疏/卷13) · [저작권법 제39조](https://www.law.go.kr/lsLinkCommonInfo.do?lsJoLnkSeq=1017054475)
 - 윤동주 〈별 헤는 밤〉은 한국저작권위원회 공유마당에 만료저작물로 분류된다. 시의 첫 두 행과 작가·작품명을 표시한다. [공유마당 원문 자료](https://gongu.copyright.or.kr/gongu/wrt/wrt/view.do?menuNo=200019&wrtSn=9000761) · [공유마당 만료저작물 분류](https://gongu.copyright.or.kr/gongu/bbs/B0000001/view.do?menuNo=200038&nttId=3703)
+
+전체 시연 데이터의 범위, 출처와 다중 턴 검증은 [시연 콘텐츠와 검증](demo-content.md)을 참고한다.

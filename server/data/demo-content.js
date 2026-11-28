@@ -1,3 +1,5 @@
+import { contextCards } from './context-cards.js';
+
 const publicDomain = '보호기간이 만료된 고전 한문 원문에서 온기 시연용으로 직접 옮김. 현대 번역본과 주석은 사용하지 않음.';
 const quotes = [
   {
@@ -21,6 +23,32 @@ const quotes = [
   },
 ];
 
+const classics = [
+  ['서두르면 도리어 이르지 못한다.', '《논어》 자로 17장', '論語註疏/卷13', ['school']],
+  ['아는 것은 안다고, 모르는 것은 모른다고 하는 것이 참으로 아는 것이다.', '《논어》 위정 17장', '論語/為政第二', ['school']],
+  ['익힌 것을 다시 살피며 새로운 것을 안다.', '《논어》 위정 11장 중 일부', '論語/為政第二', ['school']],
+  ['배우고 때때로 익히면 즐겁지 않은가.', '《논어》 학이 1장', '論語/學而第一', ['school']],
+  ['세 사람이 함께 가면 그중에 내 스승이 될 사람이 있다.', '《논어》 술이 중 일부', '論語註疏/卷07', ['school']],
+  ['가르침에는 사람을 가르는 구분이 없다.', '《논어》 위령공 중 일부', '論語/衞靈公第十五', ['school']],
+  ['벗이 멀리서 찾아오니 즐겁지 않은가.', '《논어》 학이 1장', '論語/學而第一', ['friends']],
+  ['마음을 알아주는 벗이 있으면, 멀리 있어도 이웃처럼 가깝다.', '왕발 〈두소부가 촉주로 부임하는 길에〉', '杜少府之任蜀州', ['friends']],
+  ['글로 벗을 만나고, 벗과 함께 어짊을 기른다.', '《논어》 안연 24장', '論語註疏/卷12', ['friends']],
+  ['어진 사람은 다른 이의 좋은 일이 이루어지도록 돕는다.', '《논어》 안연 16장 중 일부', '論語/顏淵第十二', ['friends', 'family']],
+  ['내가 원치 않는 일을 남에게도 강요하지 않는다.', '《논어》 안연 2장 중 일부', '論語/顏淵第十二', ['family']],
+  ['내가 서고자 할 때, 다른 이도 설 수 있게 돕는다.', '《논어》 옹야 중 일부', '論語/雍也第六', ['family']],
+  ['어진 사람은 남을 아끼고, 예를 아는 사람은 남을 존중한다.', '《맹자》 이루 하 중 일부', '孟子/離婁下', ['family', 'friends']],
+  ['두 팔로 안을 만큼 큰 나무도 작은 싹에서 시작된다.', '《도덕경》 64장', '道德真經註疏/6', ['school', 'feelings']],
+  ['물길이 끝나는 곳까지 가서, 앉아 구름이 피어나는 모습을 본다.', '왕유 〈종남별업〉', '終南別業', ['feelings']],
+  ['동쪽 울타리 아래 국화를 따다, 느긋이 남산을 바라본다.', '도연명 〈음주〉 제5수', 'https://www.shidianguji.com/zh/book/SBCK117/chapter/SBCK117_51', ['feelings']],
+  ['흐르는 물은 뜻이 있는 듯하고, 저녁 새들은 함께 돌아간다.', '왕유 〈숭산으로 돌아가며〉', '歸嵩山作', ['family', 'feelings']],
+  ['달이 뜨자 산새가 깨어 봄 골짜기에서 이따금 운다.', '왕유 〈새 우는 골짜기〉', '御選唐詩_(四庫全書本)/卷26', ['feelings']],
+  ['들판이 넓어 하늘은 나무보다 낮고, 강물이 맑아 달은 사람 가까이 있다.', '맹호연 〈건덕강에 묵다〉', '宿建德江', ['feelings']],
+];
+quotes.push(...classics.map(([text, sourceLabel, source, topicIds]) => ({
+  text, sourceLabel: `${sourceLabel} · 온기 옮김`, topicIds,
+  sourceUrl: source.startsWith('https://') ? source : `https://zh.wikisource.org/zh-hant/${source}`,
+})));
+
 export const demoQuotes = quotes.map(quote => ({ usageTerms: publicDomain, ...quote, sourceUrl: new URL(quote.sourceUrl).href, approved: true }));
 
 const additions = [
@@ -42,9 +70,11 @@ const additions = [
   ['feelings-change-view', '시선이 머무는 곳을 바꿔 보기', 'rest', '휴식', 1, '어디서나', '가능하면 눈앞의 다른 곳으로 시선을 천천히 옮겨 잠깐 쉬어요.', '지금 보고 있는 곳에서 눈만 잠깐 쉬어도 돼요.', 'feelings'],
 ];
 
-export const demoTopicCards = additions.map(([id, title, category, categoryLabel, minutes, location,
+const generalTopicCards = additions.map(([id, title, category, categoryLabel, minutes, location,
   description, easierAlternative, topicId]) => ({
   id, title, category, categoryLabel, minutes, location, description, easierAlternative,
   stopInstruction: '불편하면 바로 멈추고 다른 카드를 보거나 그냥 넘어가도 돼요.',
   topicIds: [topicId], difficulty: 'easy', approved: false,
 }));
+
+export const demoTopicCards = [...generalTopicCards, ...contextCards];

@@ -22,7 +22,7 @@ export function createPostgresQueue(pool, scope, security, options, defer) {
 
   async function expire(db, now) {
     await db.query(`UPDATE ongi_jobs
-      SET state=CASE WHEN safety_retried OR transient_retried THEN 'ready' ELSE 'failed' END,
+      SET state=CASE WHEN fallback_on_failure OR safety_retried OR transient_retried THEN 'ready' ELSE 'failed' END,
           payload=NULL, expires_at=$2::bigint+${RESULT_TTL}, lease_id=NULL, lease_until=NULL
       WHERE scope=$1 AND state='pending' AND deadline <= $2 AND COALESCE(lease_until,0) <= $2`, [scope, now]);
     await db.query('DELETE FROM ongi_jobs WHERE scope=$1 AND expires_at <= $2 AND COALESCE(lease_until,0) <= $2', [scope, now]);
@@ -85,7 +85,7 @@ export function createPostgresQueue(pool, scope, security, options, defer) {
           WHERE scope=$1 AND id=$2 AND lease_id=$3 AND state='pending'`,
         [scope, job.id, job.lease_id, retryTemporary ? now + BACKOFF : now, retrySafety, retryTemporary]);
       } else {
-        const fallback = safety || transient || job.safety_retried;
+        const fallback = safety || transient || job.safety_retried || job.fallback_on_failure;
         const state = !error || fallback ? 'ready' : 'failed';
         const result = !error ? codec.seal(aad(job), { kind: 'generated', text }) : null;
         await db.query(`UPDATE ongi_jobs SET state=$4, result=$5, payload=NULL, expires_at=$6, lease_id=NULL, lease_until=NULL,
@@ -120,9 +120,11 @@ export function createPostgresQueue(pool, scope, security, options, defer) {
           WHERE scope=$1 AND state='pending'`, [scope]);
         if (capacity.pending >= queueSize) return null;
         const job = { id: randomUUID(), owner, state: 'pending' };
-        await db.query(`INSERT INTO ongi_jobs (scope,id,owner,payload,context,state,created_at,deadline,expires_at)
-          VALUES ($1,$2,$3,$4,$5,'pending',$6,$7,$8)`, [scope, job.id, owner,
-          codec.seal(aad(job), { input }), codec.seal(aad(job), context), now, now + deadlineMs, now + deadlineMs + RESULT_TTL]);
+        const fallbackOnFailure = Boolean(context.conversation);
+        const deadline = now + (fallbackOnFailure ? Math.min(12000, deadlineMs) : deadlineMs);
+        await db.query(`INSERT INTO ongi_jobs (scope,id,owner,payload,context,state,created_at,deadline,expires_at,fallback_on_failure)
+          VALUES ($1,$2,$3,$4,$5,'pending',$6,$7,$8,$9)`, [scope, job.id, owner,
+          codec.seal(aad(job), { input }), codec.seal(aad(job), context), now, deadline, deadline + RESULT_TTL, fallbackOnFailure]);
         return job;
       });
     },

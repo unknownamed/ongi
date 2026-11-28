@@ -704,11 +704,18 @@
         "operationId": "readRecommendationJob",
         "responses": {
           "200": {
-            "description": "정상 응답",
+            "description": "완료된 공감 대화 또는 추천",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Recommendation"
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/Recommendation"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ConversationMessage"
+                    }
+                  ]
                 }
               }
             }
@@ -1156,6 +1163,168 @@
             "operatorBearer": []
           }
         ]
+      }
+    },
+    "/api/v1/conversation": {
+      "post": {
+        "summary": "대화 시작·이어가기·마음 정리·카드 추천",
+        "description": "bootstrap의 세션 쿠키가 필요하다. 다음 메시지에는 직전 대화 토큰을 보낸다. 보호된 시연만 synthetic: true로 Gemini를 사용할 수 있다.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "const": "topic"
+                      },
+                      "topicId": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "action",
+                      "topicId"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "const": "message"
+                      },
+                      "text": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 800
+                      },
+                      "conversationToken": {
+                        "type": "string",
+                        "maxLength": 2048
+                      },
+                      "synthetic": {
+                        "type": "boolean",
+                        "const": true
+                      }
+                    },
+                    "required": [
+                      "action",
+                      "text"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "const": "reflect"
+                      },
+                      "conversationToken": {
+                        "type": "string",
+                        "maxLength": 2048
+                      }
+                    },
+                    "required": [
+                      "action",
+                      "conversationToken"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "const": "recommend"
+                      },
+                      "conversationToken": {
+                        "type": "string",
+                        "maxLength": 2048
+                      }
+                    },
+                    "required": [
+                      "action",
+                      "conversationToken"
+                    ]
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "대화 응답, 마음 정리 초안, 카드 추천 또는 도움 안내",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/ConversationMessage"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ConversationReflection"
+                    },
+                    {
+                      "$ref": "#/components/schemas/Recommendation"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Gemini 생성 요청 대기 중",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PendingRecommendation"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "description": "재요청까지 대기할 초"
+              },
+              "Location": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "같은 익명 세션에서 조회할 경로"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "401": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "413": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "415": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
       }
     }
   },
@@ -1785,6 +1954,14 @@
               "pattern": "^[a-z][a-z0-9-]{0,39}$"
             }
           },
+          "contextTags": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,39}$"
+            }
+          },
           "difficulty": {
             "type": "string",
             "enum": [
@@ -2059,7 +2236,8 @@
               "topic",
               "text",
               "reroll",
-              "demo"
+              "demo",
+              "conversation"
             ]
           },
           "topicId": {
@@ -2168,6 +2346,53 @@
           "sourceUrl"
         ],
         "additionalProperties": false
+      },
+      "ConversationMessage": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "state": {
+            "type": "string",
+            "const": "message"
+          },
+          "reply": {
+            "$ref": "#/components/schemas/Empathy"
+          },
+          "question": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "conversationToken": {
+            "type": "string",
+            "maxLength": 2048
+          }
+        },
+        "required": [
+          "state",
+          "reply",
+          "question",
+          "conversationToken"
+        ]
+      },
+      "ConversationReflection": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "state": {
+            "type": "string",
+            "const": "reflection"
+          },
+          "draft": {
+            "type": "string",
+            "maxLength": 160
+          }
+        },
+        "required": [
+          "state",
+          "draft"
+        ]
       }
     },
     "responses": {

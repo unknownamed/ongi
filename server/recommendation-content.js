@@ -1,3 +1,5 @@
+import { randomInt } from 'node:crypto';
+
 export function createRecommendationContent(db, demo) {
   const cards = demo ? 'demo_action_cards' : 'action_cards';
   const quotes = demo ? 'demo_quotes' : 'quotes';
@@ -36,12 +38,11 @@ export function createRecommendationContent(db, demo) {
     ORDER BY CASE WHEN :topic IS NOT NULL AND json_array_length(topics) = 1 THEN 0 ELSE 1 END, position
   `);
   const quoteByTopic = db.prepare(`
-    SELECT text, source_label AS sourceLabel, source_url AS sourceUrl
+    SELECT text, source_label AS sourceLabel, source_url AS sourceUrl, (json_array_length(topics) = 0) AS isGlobal
     FROM ${quotes}
     WHERE revision = :revision AND (json_array_length(topics) = 0
       OR EXISTS (SELECT 1 FROM json_each(topics) WHERE value = :topic))
     ORDER BY (json_array_length(topics) = 0), position
-    LIMIT 1
   `);
 
   return {
@@ -61,29 +62,44 @@ export function createRecommendationContent(db, demo) {
       });
       mark.run(revision);
     },
-    findCards(revision, { topicId, maxMinutes, indoorsOnly, easyOnly, restOnly }, initialExcluded, round) {
+    findCards(revision, { topicId, maxMinutes, indoorsOnly, easyOnly, restOnly, contextTag }, initialExcluded, round) {
       const eligible = cardChoices.all({
         revision, topic: topicId, minutes: maxMinutes, indoors: Number(indoorsOnly),
         easy: Number(easyOnly), rest: Number(restOnly),
       });
-      return selectCardRound(eligible, initialExcluded, round, row => JSON.parse(row.payload));
+      return selectCardRound(eligible, initialExcluded, round, row => JSON.parse(row.payload), contextTag);
     },
     findCard(revision, id) {
       const row = cardById.get(revision, id);
       return row ? JSON.parse(row.payload) : null;
     },
-    findQuote(revision, topicId) {
-      return quoteByTopic.get({ revision, topic: topicId }) ?? null;
+    findQuote(revision, topicId, vary) {
+      return selectQuote(quoteByTopic.all({ revision, topic: topicId }), vary);
     },
   };
 }
 
-export function selectCardRound(eligible, initialExcluded, round, decode) {
+export function selectQuote(rows, vary = false) {
+  if (rows.length === 0) return null;
+  const matches = rows.filter(row => row.isGlobal === rows[0].isGlobal);
+  const { text, sourceLabel, sourceUrl } = matches[vary ? randomInt(matches.length) : 0];
+  return { text, sourceLabel, sourceUrl };
+}
+
+export function selectCardRound(eligible, initialExcluded, round, decode, contextTag) {
+  const targeted = [];
+  const general = [];
+  for (const row of eligible) {
+    const card = decode(row);
+    if (!card.contextTags?.length) general.push(card);
+    else if (card.contextTags.includes(contextTag)) targeted.push(card);
+  }
+  const candidates = [...targeted, ...general];
   const shown = new Set(initialExcluded);
   for (let page = 0; page <= round; page++) {
     const group = [];
     const categories = new Set();
-    for (const row of eligible) {
+    for (const row of candidates) {
       if (shown.has(row.id) || categories.has(row.category)) continue;
       group.push(row);
       categories.add(row.category);
@@ -91,6 +107,6 @@ export function selectCardRound(eligible, initialExcluded, round, decode) {
       if (group.length === 3) break;
     }
     if (group.length < 3) return [];
-    if (page === round) return group.map(decode);
+    if (page === round) return group;
   }
 }

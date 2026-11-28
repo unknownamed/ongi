@@ -46,7 +46,7 @@ test('recommendation cards, exchange, unsupported matches and source handling', 
   assert.equal(fetched.status, 200);
   assert.equal(first.state, 'ready');
   assert.equal(first.empathy.kind, 'template');
-  assert.match(first.quote.sourceLabel, /도덕경/);
+  assert.ok(demoCatalog.quotes.some(quote => quote.topicIds.includes('school') && quote.text === first.quote.text));
   assert.equal(first.cards.length, 3);
   assert.equal(new Set(first.cards.map(card => card.category)).size, 3);
   const detail = await (await client.request('/cards/' + first.cards[0].id)).json();
@@ -66,7 +66,7 @@ test('recommendation cards, exchange, unsupported matches and source handling', 
   if (limitedExchange.state === 'ready') {
     assert.ok(limitedExchange.cards.every(card => card.minutes <= 1 && !limited.cards.some(other => other.id === card.id)));
   }
-  const noQuote = await (await client.request('/recommendations', 'POST', { mode: 'text', text: '발표할 생각을 하면 조금 긴장돼요.' })).json();
+  const noQuote = await (await client.request('/recommendations', 'POST', { mode: 'text', text: '오늘은 왠지 좀 긴장돼요.' })).json();
   assert.equal(noQuote.quote, null);
   assert.equal(noQuote.cards.length, 3);
   assert.ok(noQuote.cards.every(card => demoCatalog.cards.find(item => item.id === card.id).topicIds.length > 1));
@@ -74,7 +74,7 @@ test('recommendation cards, exchange, unsupported matches and source handling', 
     mode: 'topic', topicId: 'school', constraints: { maxMinutes: 0 },
   })).json();
   assert.equal(independent.state, 'no_cards');
-  assert.match(independent.quote.sourceLabel, /도덕경/);
+  assert.ok(demoCatalog.quotes.some(quote => quote.topicIds.includes('school') && quote.text === independent.quote.text));
   assert.equal(independent.empathy.kind, 'template');
   const none = await (await start(t, { catalog: { ...demoCatalog, cards: demoCatalog.cards.slice(0, 2) } }))();
   const empty = await (await none.request('/recommendations', 'POST', { mode: 'browse' })).json();
@@ -455,7 +455,7 @@ test('historic recommendations still resolve after a catalog database is backfil
   });
   const current = await newResponse.json();
   assert.equal(current.cards[0].id, 'school-first-step');
-  assert.match(current.quote.sourceLabel, /도덕경/);
+  assert.ok(demoCatalog.quotes.some(quote => quote.topicIds.includes('school') && quote.text === current.quote.text));
   const saved = await fetch(url + '/records', {
     method: 'POST', headers, body: JSON.stringify({ cardId: prior.cards[0].id, requestId: crypto.randomUUID(),
       recommendationToken: prior.recommendationToken, outcome: 'partial' }),
@@ -614,4 +614,97 @@ test('standalone action constraints stay in card filtering and out of the Gemini
     mode: 'demo', synthetic: true, syntheticText: '시험이 1분 남아서 긴장돼요.',
   });
   assert.equal(outbound[1], '시험이 1분 남아서 긴장돼요.');
+});
+
+test('scenario-specific cards reach the first recommendation and stay within the chosen route', async t => {
+  const client = await (await start(t))();
+  const cases = [
+    ['school-presentation', '내일 발표할 생각을 하면 긴장돼요.'],
+    ['school-results', '성적표가 나와서 자꾸 들여다보게 돼요.'],
+    ['school-workload', '과제가 겹쳐서 뭘 먼저 해야 할지 모르겠어요.'],
+    ['friends-exclusion', '친구들이 저만 빼고 만나기로 했어요.'],
+    ['friends-messages', '친구에게 보낸 메시지 답장이 안 와서 신경 쓰여요.'],
+    ['friends-distance', '친구가 전학을 가서 생각이 나요.'],
+    ['family-comparison', '부모님이 자꾸 저를 다른 애랑 비교해요.'],
+    ['family-boundaries', '엄마가 사생활까지 확인해서 답답해요.'],
+    ['family-argument', '가족과 말다툼을 하고 방에 들어왔어요.'],
+    ['feelings-noise', '주변이 너무 시끄러워서 힘들어요.'],
+    ['feelings-energy', '오늘은 아무것도 하기 싫고 몸이 무거워요.'],
+    ['feelings-sleep', '누우면 생각이 많아지고 잠이 잘 안 와요.'],
+  ];
+  for (const [tag, text] of cases) {
+    const result = await (await client.request('/recommendations', 'POST', { mode: 'text', text })).json();
+    assert.equal(result.state, 'ready', tag);
+    assert.equal(result.cards.length, 3, tag);
+    assert.ok(result.cards.every(card => card.id.startsWith(tag + '-')), tag);
+    if (tag === 'friends-exclusion' || tag === 'family-comparison') assert.equal(result.quote, null, tag);
+    else assert.ok(demoCatalog.quotes.some(quote => quote.text === result.quote.text &&
+      quote.topicIds.includes(tag.split('-')[0])), tag);
+  }
+  const limited = await (await client.request('/recommendations', 'POST', {
+    mode: 'text', text: '학교 발표 때문에 긴장돼요. 1분밖에 없어요.',
+  })).json();
+  assert.equal(limited.cards.filter(card => card.id.startsWith('school-presentation-')).length, 2);
+  const alternate = await (await client.request('/recommendations', 'POST', {
+    mode: 'reroll', recommendationToken: limited.recommendationToken,
+  })).json();
+  assert.equal(alternate.state, 'ready');
+  assert.ok(alternate.cards.every(card => card.minutes === 1 &&
+    !limited.cards.some(previous => previous.id === card.id) &&
+    !demoCatalog.cards.find(candidate => candidate.id === card.id).contextTags));
+
+  const browsed = await (await client.request('/recommendations', 'POST', { mode: 'browse' })).json();
+  assert.equal(browsed.empathy, null);
+  assert.equal(browsed.quote, null);
+  assert.ok(browsed.cards.every(card => demoCatalog.cards.find(candidate => candidate.id === card.id).topicIds.length > 1));
+});
+
+test('eight fictional personas cover conversational, browse, help and record flows', async t => {
+  const { runPersonaScenarios } = await import('./persona-flow.js');
+  const server = createOngiServer({ secret: 'persona-test-secret-that-is-long-enough', database: ':memory:', catalog: demoCatalog, demo: true });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const results = await runPersonaScenarios(`http://127.0.0.1:${server.address().port}/api/v1`);
+  assert.deepEqual(results.map(({ state }) => state), ['ready', 'ready', 'ready', 'ready', 'ready', 'ready', 'support', 'support']);
+});
+
+test('interactive demo uses typed fictional turns, prevents cross-session access, and can cancel a pending turn', async t => {
+  const inputs = [];
+  const connect = await start(t, {
+    geminiInlineMs: 10,
+    geminiDemo: async (input, signal) => {
+      inputs.push(input);
+      if (input.includes('천천히 답')) await delay(2000, undefined, { signal });
+      if (input.includes('테스트 오류')) throw Object.assign(new Error('unavailable'), { status: 403 });
+      return '발표를 앞두고 첫마디가 마음에 걸리는군요.';
+    },
+  });
+  const client = await connect();
+  const outsider = await connect();
+  const first = await (await client.request('/conversation', 'POST', {
+    action: 'message', synthetic: true, text: '내일 발표인데 긴장돼요.',
+  })).json();
+  assert.equal(first.reply.kind, 'generated');
+  const request = { action: 'message', synthetic: true, text: '첫마디를 못 할까 봐요.', conversationToken: first.conversationToken };
+  const second = await (await client.request('/conversation', 'POST', request)).json();
+  assert.equal(second.reply.kind, 'generated');
+  assert.match(inputs[1], /앞선 가상 상황: 발표에 관한 일이 마음에 남았어요\. 긴장이 느껴졌어요/);
+  assert.match(inputs[1], /현재 가상 메시지: 첫마디를 못 할까 봐요/);
+  assert.equal((await outsider.request('/conversation', 'POST', request)).status, 400);
+  const support = await (await client.request('/conversation', 'POST', { ...request, text: '제가 사라지면 다들 편할 것 같아요.' })).json();
+  assert.equal(support.state, 'support');
+  assert.equal(inputs.length, 2);
+  assert.equal((await client.request('/conversation', 'POST', { ...request, text: '사례에 테스트용@example.test가 나와요.' })).status, 400);
+
+  const fallback = await (await client.request('/conversation', 'POST', { ...request, text: '테스트 오류' })).json();
+  assert.equal(fallback.reply.kind, 'template');
+  assert.ok(fallback.reply.text.length > 0);
+
+  const queued = await client.request('/conversation', 'POST', { ...request, text: '천천히 답 받기' });
+  assert.equal(queued.status, 202);
+  const path = (await queued.json()).statusPath.replace('/api/v1', '');
+  assert.equal((await outsider.request(path)).status, 404);
+  assert.equal((await client.request(path, 'DELETE')).status, 204);
+  assert.equal((await client.request(path)).status, 404);
 });

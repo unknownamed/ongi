@@ -72,7 +72,9 @@ export function validateCatalog(catalog, demo) {
       catalog.cards.some(card => !id(card?.id) || !id(card.category) ||
         !['title','categoryLabel','location','description','easierAlternative','stopInstruction'].every(key => label(card[key])) ||
         !Number.isInteger(card.minutes) || card.minutes < 1 || !Array.isArray(card.topicIds) ||
-        card.topicIds.some(topicId => !validTopics.has(topicId)))) {
+        card.topicIds.some(topicId => !validTopics.has(topicId)) ||
+        (card.contextTags !== undefined && (!Array.isArray(card.contextTags) ||
+          new Set(card.contextTags).size !== card.contextTags.length || !card.contextTags.every(id))))) {
     throw new Error('Invalid catalog cards');
   }
   for (const quote of catalog.quotes.filter(item => item?.approved === true)) {
@@ -122,7 +124,7 @@ export function validateManagedCatalog(catalog, publish) {
   if (!only(catalog, ['topics', 'cards', 'quotes', 'help']) ||
       catalog.topics.some(item => !only(item, ['id', 'label', 'empathy'])) ||
       catalog.cards.some(item => !only(item, ['id', 'title', 'category', 'categoryLabel', 'minutes', 'location',
-        'description', 'easierAlternative', 'stopInstruction', 'topicIds', 'difficulty', 'approved', ...sourceFields])) ||
+        'description', 'easierAlternative', 'stopInstruction', 'topicIds', 'contextTags', 'difficulty', 'approved', ...sourceFields])) ||
       catalog.quotes.some(item => !only(item, ['text', 'approved', 'topicIds', ...sourceFields])) ||
       !only(catalog.help, ['title', 'message', 'steps', 'links', 'review']) ||
       catalog.help.steps.some(item => !only(item, ['title', 'body']))) {

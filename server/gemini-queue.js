@@ -49,7 +49,7 @@ export function createGeminiQueue({ generate, concurrency, requestsPerMinute, qu
     for (let index = pending.length - 1; index >= 0; index--) {
       if (pending[index].deadline > now) continue;
       const job = pending.splice(index, 1)[0];
-      if (job.safetyRetried || job.transientRetried) finishWithSafeResponse(job);
+      if (job.fallbackOnFailure || job.safetyRetried || job.transientRetried) finishWithSafeResponse(job);
       else finish(job, 'failed');
     }
     const nextSlot = calls.length >= requestsPerMinute ? calls[0] + MINUTE_MS : now;
@@ -92,7 +92,7 @@ export function createGeminiQueue({ generate, concurrency, requestsPerMinute, qu
           job.transientRetried = true;
           job.notBefore = Date.now() + TRANSIENT_BACKOFF_MS;
           pending.push(job);
-        } else if (error instanceof EmpathySafetyError || job.safetyRetried || transient) {
+        } else if (error instanceof EmpathySafetyError || job.safetyRetried || transient || job.fallbackOnFailure) {
           finishWithSafeResponse(job);
         } else {
           finish(job, 'failed');
@@ -111,13 +111,13 @@ export function createGeminiQueue({ generate, concurrency, requestsPerMinute, qu
   }
 
   return {
-    submit(owner, input, onSuccess, onWithheld) {
+    submit(owner, input, onSuccess, onWithheld, fallbackOnFailure = false) {
       prune();
       if (closed || active + pending.length >= queueSize) return null;
       const job = {
-        id: randomUUID(), owner, input, onSuccess, onWithheld,
+        id: randomUUID(), owner, input, onSuccess, onWithheld, fallbackOnFailure,
         safetyRetried: false, transientRetried: false, notBefore: 0,
-        state: 'pending', deadline: Date.now() + deadlineMs, controller: new AbortController(),
+        state: 'pending', deadline: Date.now() + (fallbackOnFailure ? Math.min(12000, deadlineMs) : deadlineMs), controller: new AbortController(),
       };
       job.done = new Promise(resolve => { job.resolve = resolve; });
       jobs.set(job.id, job);

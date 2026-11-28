@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { createRecordCodec } from '../security.js';
-import { selectCardRound } from '../recommendation-content.js';
+import { selectCardRound, selectQuote } from '../recommendation-content.js';
 import { inTransaction, lockScope } from './db.js';
 
 const AUDIT_AGE = 30 * 24 * 60 * 60 * 1000;
@@ -94,7 +94,7 @@ export function createPostgresStore(pool, scope, security, { closePool = false }
       }));
     },
     recommendation: {
-      async findCards(revision, { topicId, maxMinutes, indoorsOnly, easyOnly, restOnly }, initialExcluded, round) {
+      async findCards(revision, { topicId, maxMinutes, indoorsOnly, easyOnly, restOnly, contextTag }, initialExcluded, round) {
         const { rows } = await pool.query(`SELECT id,category,payload FROM ongi_cards
           WHERE scope=$1 AND revision=$2
             AND (($3::text IS NULL AND cardinality(topics) <> 1) OR $3 = ANY(topics))
@@ -104,15 +104,17 @@ export function createPostgresStore(pool, scope, security, { closePool = false }
             AND (NOT $7::boolean OR category IN ('rest','sense','interest','notice'))
           ORDER BY CASE WHEN $3 IS NOT NULL AND cardinality(topics)=1 THEN 0 ELSE 1 END, position`,
         [scope, revision, topicId, maxMinutes, indoorsOnly, easyOnly, restOnly]);
-        return selectCardRound(rows, initialExcluded, round, row => row.payload);
+        return selectCardRound(rows, initialExcluded, round, row => row.payload, contextTag);
       },
       async findCard(revision, id) {
         return (await one(pool, 'SELECT payload FROM ongi_cards WHERE scope=$1 AND revision=$2 AND id=$3', [scope, revision, id]))?.payload ?? null;
       },
-      findQuote(revision, topicId) {
-        return one(pool, `SELECT text, source_label AS "sourceLabel", source_url AS "sourceUrl" FROM ongi_quotes
+      async findQuote(revision, topicId, vary) {
+        const { rows } = await pool.query(`SELECT text, source_label AS "sourceLabel", source_url AS "sourceUrl",
+          (cardinality(topics)=0) AS "isGlobal" FROM ongi_quotes
           WHERE scope=$1 AND revision=$2 AND (cardinality(topics)=0 OR $3::text = ANY(topics))
-          ORDER BY (cardinality(topics)=0), position LIMIT 1`, [scope, revision, topicId]);
+          ORDER BY (cardinality(topics)=0), position`, [scope, revision, topicId]);
+        return selectQuote(rows, vary);
       },
     },
   };

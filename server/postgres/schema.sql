@@ -39,6 +39,7 @@ CREATE TABLE IF NOT EXISTS ongi_jobs (
   safety_retried boolean NOT NULL DEFAULT false, transient_retried boolean NOT NULL DEFAULT false,
   PRIMARY KEY (scope, id)
 );
+ALTER TABLE ongi_jobs ADD COLUMN IF NOT EXISTS fallback_on_failure boolean NOT NULL DEFAULT false;
 CREATE INDEX IF NOT EXISTS ongi_pending_jobs ON ongi_jobs(scope, not_before, created_at) WHERE state = 'pending';
 CREATE INDEX IF NOT EXISTS ongi_job_expiry ON ongi_jobs(scope, expires_at);
 
