@@ -1,0 +1,24 @@
+{
+  "name": "ongi",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev": "node --env-file-if-exists=.env server/index.js --demo",
+    "start": "node --env-file-if-exists=.env server/index.js",
+    "test": "node --test",
+    "dev:gemini": "node --env-file-if-exists=.env server/index.js --gemini-demo",
+    "db:migrate": "node --env-file-if-exists=.env server/postgres/migrate.js",
+    "test:browser": "node --env-file-if-exists=.env --test scripts/browser-qa.mjs"
+  },
+  "dependencies": {
+    "@vercel/functions": "^3.12.0",
+    "google-auth-library": "^11.3.4",
+    "pg": "^8.23.1"
+  },
+  "devDependencies": {
+    "playwright": "^1.65.1"
+  }
+}
