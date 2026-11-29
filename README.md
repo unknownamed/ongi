@@ -45,3 +45,32 @@ npm run dev
 [API 명세](docs/openapi.json) · [프론트엔드 통신 규격](docs/frontend-handoff.md) · [자료조사와 기획 문서](docs/references/README.md)
 
 `npm test`로 기본 테스트를 실행할 수 있습니다. PostgreSQL 통합 테스트는 [배포 환경 안내](docs/vercel.md#프리뷰-확인)에 따라 테스트용 DB를 설정하세요.
+
+## 팀원
+
+<table>
+  <tr>
+    <td align="center">
+      <a href="https://github.com/yunji-0504">
+        <img src="https://avatars.githubusercontent.com/u/265478304?v=4&amp;s=160" width="80" height="80" alt="김윤지 GitHub 프로필 사진"><br>
+        <strong>김윤지</strong>
+      </a>
+    </td>
+    <td align="center">
+      <a href="https://github.com/KSMM11">
+        <img src="https://avatars.githubusercontent.com/u/257081571?v=4&amp;s=160" width="80" height="80" alt="김승민 GitHub 프로필 사진"><br>
+        <strong>김승민</strong>
+      </a>
+    </td>
+    <td align="center">
+      <a href="https://github.com/unknownamed">
+        <img src="https://avatars.githubusercontent.com/u/206541113?v=4&amp;s=160" width="80" height="80" alt="황대겸 GitHub 프로필 사진"><br>
+        <strong>황대겸</strong>
+      </a>
+    </td>
+  </tr>
+</table>
+
+## 릴리즈
+
+[v0.1.0 · 첫 공개 프로토타입](https://github.com/unknownamed/ongi/releases/tag/v0.1.0)에서 버전별 소스와 발표 PDF를 내려받을 수 있습니다.
