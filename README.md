@@ -2,6 +2,8 @@
 
 **고민에서 작은 행동까지.** 온기는 한국 중·고등학생이 일상의 고민을 짧게 표현하고, 원하면 지금 해볼 수 있는 행동 하나를 찾도록 돕는 2026 영원톤 웹 프로토타입입니다.
 
+**2026 영원톤** · 2026년 11월 28일–29일
+
 [온기 체험하기](https://ongi-vercel.vercel.app) · [발표자료 PDF 다운로드](docs/presentation/ongi-presentation.pdf?raw=true) · [Figma 발표 원본](https://www.figma.com/deck/RUa4Gcv4TkgnCgkVHNuPu5?node-id=7-600)
 
 ## 왜 만들었나요?
