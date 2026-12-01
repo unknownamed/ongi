@@ -1,12 +1,14 @@
 # 온기
 
-**고민에서 작은 행동까지.** 온기는 한국 중·고등학생이 일상의 고민을 짧게 표현하고, 원하면 지금 해볼 수 있는 행동 하나를 찾도록 돕는 2026 영원톤 웹 프로토타입입니다.
+중·고등학생이 고민을 한 문장으로 적으면 공감 답변과 행동 카드 세 장을 받아요. 마음에 드는 행동을 골라 시도하고, 원할 때만 기록을 남길 수 있는 웹 프로토타입입니다.
 
 **2026 영원톤 2등** · 2026년 11월 28일–29일 · 부산 스페이스 유주
 
 경성대학교와 국립창원대학교 멋쟁이사자처럼이 공동 주최한 1박 2일 해커톤에서 팀 온기가 2등을 받았습니다. [공식 행사 안내](https://luma.com/xcqt808i) · [대회 소개·일정 캡처](docs/competition/yeongwonthon-event.png)
 
 [온기 체험하기](https://ongi-vercel.vercel.app) · [발표자료 PDF 다운로드](docs/presentation/ongi-presentation.pdf?raw=true) · [Figma 발표 원본](https://www.figma.com/deck/RUa4Gcv4TkgnCgkVHNuPu5?node-id=7-600)
+
+<a href="docs/presentation/ongi-presentation.pdf"><img src="docs/presentation/ongi-journey.png" width="720" alt="온기 발표자료의 시작 방식 선택, 마음 정리, 행동 선택 화면"></a>
 
 ## 왜 만들었나요?
 
@@ -16,7 +18,7 @@
 
 ## 화면 시연
 
-![배포된 온기에서 공감 답변을 확인하고, 행동카드를 고른 뒤 기록 여부를 결정하는 시연](docs/presentation/demo.gif)
+<a href="docs/presentation/demo.gif"><img src="docs/presentation/demo.gif" width="720" alt="배포된 온기에서 공감 답변을 확인하고, 행동카드를 고른 뒤 기록 여부를 결정하는 시연"></a>
 
 1. **시작 방식 선택** · 고민을 적거나, 주제를 고르거나, 카드부터 둘러봅니다.
 2. **마음 정리** · 고민을 적으면 말한 내용에 대한 공감 답변을 보고, 원하면 대화를 이어갑니다.
@@ -56,19 +58,19 @@ npm run dev
   <tr>
     <td align="center">
       <a href="https://github.com/yunji-0504">
-        <img src="https://avatars.githubusercontent.com/u/265478304?v=4&amp;s=160" width="80" height="80" alt="김윤지 GitHub 프로필 사진"><br>
+        <img src="https://avatars.githubusercontent.com/u/265478304?v=4&amp;s=160" width="64" height="64" alt="김윤지 GitHub 프로필 사진"><br>
         <strong>김윤지</strong>
       </a>
     </td>
     <td align="center">
       <a href="https://github.com/KSMM11">
-        <img src="https://avatars.githubusercontent.com/u/257081571?v=4&amp;s=160" width="80" height="80" alt="김승민 GitHub 프로필 사진"><br>
+        <img src="https://avatars.githubusercontent.com/u/257081571?v=4&amp;s=160" width="64" height="64" alt="김승민 GitHub 프로필 사진"><br>
         <strong>김승민</strong>
       </a>
     </td>
     <td align="center">
       <a href="https://github.com/unknownamed">
-        <img src="https://avatars.githubusercontent.com/u/206541113?v=4&amp;s=160" width="80" height="80" alt="황대겸 GitHub 프로필 사진"><br>
+        <img src="https://avatars.githubusercontent.com/u/206541113?v=4&amp;s=160" width="64" height="64" alt="황대겸 GitHub 프로필 사진"><br>
         <strong>황대겸</strong>
       </a>
     </td>
