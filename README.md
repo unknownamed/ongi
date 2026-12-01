@@ -8,7 +8,7 @@
 
 [온기 체험하기](https://ongi-vercel.vercel.app) · [발표자료 PDF 다운로드](docs/presentation/ongi-presentation.pdf?raw=true) · [Figma 발표 원본](https://www.figma.com/deck/RUa4Gcv4TkgnCgkVHNuPu5?node-id=7-600)
 
-<a href="docs/presentation/ongi-presentation.pdf"><img src="docs/presentation/ongi-journey.png" width="720" alt="온기 발표자료의 시작 방식 선택, 마음 정리, 행동 선택 화면"></a>
+<a href="docs/presentation/demo.gif"><img src="docs/presentation/demo.gif" width="720" alt="배포된 온기에서 공감 답변을 확인하고, 행동카드를 고른 뒤 기록 여부를 결정하는 시연"></a>
 
 ## 왜 만들었나요?
 
@@ -18,14 +18,12 @@
 
 ## 화면 시연
 
-<a href="docs/presentation/demo.gif"><img src="docs/presentation/demo.gif" width="720" alt="배포된 온기에서 공감 답변을 확인하고, 행동카드를 고른 뒤 기록 여부를 결정하는 시연"></a>
-
 1. **시작 방식 선택** · 고민을 적거나, 주제를 고르거나, 카드부터 둘러봅니다.
 2. **마음 정리** · 고민을 적으면 말한 내용에 대한 공감 답변을 보고, 원하면 대화를 이어갑니다.
 3. **작은 행동 선택** · 상황에 맞는 카드 세 장 중 한 장을 고르거나 다른 카드를 요청합니다. 카드에 표시된 1–2분은 예상 소요 시간입니다.
 4. **선택적 기록** · 원할 때만 시도 결과나 짧은 메모를 남깁니다. 고민 원문은 개인 기록에 저장하지 않습니다.
 
-GIF는 Figma 원본 11번 슬라이드의 배포 시연 일부입니다.
+첫 화면의 GIF는 발표자료 11번 슬라이드에 담긴 배포 시연 일부입니다. [시작 화면부터 행동 선택까지 한눈에 보기](docs/presentation/ongi-journey.png)
 
 ## 로컬 실행
 
