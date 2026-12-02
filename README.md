@@ -10,6 +10,8 @@
 
 <a href="docs/presentation/demo.gif"><img src="docs/presentation/demo.gif" width="720" alt="배포된 온기에서 공감 답변을 확인하고, 행동카드를 고른 뒤 기록 여부를 결정하는 시연"></a>
 
+[시연 영상 재생](docs/demo/playback.mp4)
+
 ## 왜 만들었나요?
 
 2024년 사망원인통계에서 자살은 국내 10대 사망원인 1위였습니다. 이 문제를 출발점으로, 온기는 청소년이 일상의 불안이나 고민을 어떻게 말해야 할지 막막한 순간에 주목했습니다. 마음을 설명하고 무언가를 시작하는 부담을 줄이기 위해, 한 문장으로 고민을 적거나 주제를 고르거나 카드부터 둘러볼 수 있게 했습니다. [2024년 사망원인통계](https://kostat.go.kr/boardDownload.es?bid=218&list_no=438787&seq=4)
