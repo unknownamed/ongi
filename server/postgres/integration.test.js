@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
+import { OAuth2Client } from 'google-auth-library';
 import { createOngiServer } from '../app.js';
 import { demoCatalog } from '../catalog.js';
 import { createSecurity } from '../security.js';
@@ -175,6 +176,14 @@ test('Vercel backend runs the public contract and protects deployed demo routes'
     ONGI_SECRET: secret, ONGI_PUBLIC_ORIGIN: origin,
     ONGI_ADMIN_TOKEN: randomUUID().replaceAll('-', '') + 'test-administrator',
   };
+  env.ONGI_GOOGLE_CLIENT_ID = 'integration-only.apps.googleusercontent.com';
+  const credentials = Array.from({ length: 50 }, () => randomUUID());
+  t.mock.method(OAuth2Client.prototype, 'verifyIdToken', async ({ idToken, audience }) => {
+    assert.equal(audience, env.ONGI_GOOGLE_CLIENT_ID);
+    const index = credentials.indexOf(idToken);
+    assert.ok(index >= 0, 'only accept credentials issued for this test');
+    return { getPayload: () => ({ sub: 'test-account-' + index }) };
+  });
   const publicBackends = [openVercelBackend(env), openVercelBackend(env)];
   const demoBackend = openVercelBackend({ ...env, ONGI_DEPLOYMENT_MODE: 'demo' });
   t.after(async () => {
@@ -207,7 +216,14 @@ test('Vercel backend runs the public contract and protects deployed demo routes'
     const bootstrap = await request('/api/v1/bootstrap');
     assert.equal(bootstrap.status, 200);
     assert.equal((await bootstrap.json()).demo, null);
-    const cookie = bootstrap.headers.get('set-cookie').split(';')[0];
+    const guest = bootstrap.headers.get('set-cookie').split(';')[0];
+    if (i === 0) {
+      const restricted = await request('/api/v1/recommendations', guest, 'POST', { mode: 'topic', topicId: 'school' });
+      assert.equal(restricted.status, 401);
+    }
+    const signIn = await request('/api/v1/auth/google', guest, 'POST', { credential: credentials[i] });
+    assert.equal(signIn.status, 204);
+    const cookie = signIn.headers.get('set-cookie').split(';')[0];
     const recommendation = await request('/api/v1/recommendations', cookie, 'POST', { mode: 'topic', topicId: 'school' });
     assert.equal(recommendation.status, 200);
     const result = await recommendation.json();
