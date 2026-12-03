@@ -8,7 +8,7 @@
 
 [온기 체험하기](https://ongi-vercel.vercel.app) · [발표자료 PDF 다운로드](docs/presentation/ongi-presentation.pdf?raw=true) · [Figma 발표 원본](https://www.figma.com/deck/RUa4Gcv4TkgnCgkVHNuPu5?node-id=7-600)
 
-<a href="https://cdn.jsdelivr.net/gh/unknownamed/ongi@013c98850ea2ee27ef390ea42b9dd4af84f6ccee/docs/demo/playback.mp4"><img src="docs/presentation/demo.gif" width="720" alt="배포된 온기에서 공감 답변을 확인하고, 행동카드를 고른 뒤 기록 여부를 결정하는 시연"></a>
+<img src="docs/presentation/demo.gif" width="720" alt="배포된 온기에서 공감 답변을 확인하고, 행동카드를 고른 뒤 기록 여부를 결정하는 시연">
 
 [시연 영상 재생](https://cdn.jsdelivr.net/gh/unknownamed/ongi@013c98850ea2ee27ef390ea42b9dd4af84f6ccee/docs/demo/playback.mp4)
 
