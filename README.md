@@ -6,7 +6,7 @@
 
 창원대 멋쟁이사자처럼 1기 활동으로 참가했습니다. 경성대학교와 국립창원대학교 멋쟁이사자처럼이 공동 주최한 1박 2일 해커톤에서 팀 온기가 2등을 받았습니다. [공식 행사 안내](https://luma.com/xcqt808i) · [대회 소개·일정 캡처](docs/competition/yeongwonthon-event.png)
 
-[온기 체험하기](https://ongi-vercel.vercel.app) · [발표자료 PDF 다운로드](docs/presentation/ongi-presentation.pdf?raw=true) · [Figma 발표 원본](https://www.figma.com/deck/RUa4Gcv4TkgnCgkVHNuPu5?node-id=7-600)
+[온기 체험하기](https://ongi-vercel.vercel.app) · [발표자료 PDF 다운로드](docs/presentation/ongi-presentation.pdf?raw=true)
 
 <img src="docs/presentation/demo.gif" width="720" alt="배포된 온기에서 공감 답변을 확인하고, 행동카드를 고른 뒤 기록 여부를 결정하는 시연">
 
