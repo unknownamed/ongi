@@ -10,7 +10,7 @@
 
 <a href="docs/demo/playback.mp4"><img src="docs/demo/demo.gif" width="720" alt="고민을 적고 온기와 대화한 뒤, 행동카드를 골라 해보고 결과와 메모를 기록하는 시연"></a>
 
-[시연 영상 재생](https://cdn.jsdelivr.net/gh/unknownamed/ongi@013c98850ea2ee27ef390ea42b9dd4af84f6ccee/docs/demo/playback.mp4)
+[시연 영상 재생](https://cdn.jsdelivr.net/gh/unknownamed/ongi@5cf60ae56948931d0a192dc6d600ea8d5cb3b053/docs/demo/playback.mp4)
 
 ## 왜 만들었나요?
 
