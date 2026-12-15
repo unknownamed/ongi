@@ -8,7 +8,7 @@
 
 [온기 체험하기](https://ongi-vercel.vercel.app) · [발표자료 PDF 다운로드](docs/presentation/ongi-presentation.pdf?raw=true)
 
-<img src="docs/presentation/demo.gif" width="720" alt="배포된 온기에서 공감 답변을 확인하고, 행동카드를 고른 뒤 기록 여부를 결정하는 시연">
+<a href="docs/demo/playback.mp4"><img src="docs/demo/demo.gif" width="720" alt="고민을 적고 온기와 대화한 뒤, 행동카드를 골라 해보고 결과와 메모를 기록하는 시연"></a>
 
 [시연 영상 재생](https://cdn.jsdelivr.net/gh/unknownamed/ongi@013c98850ea2ee27ef390ea42b9dd4af84f6ccee/docs/demo/playback.mp4)
 
@@ -25,7 +25,7 @@
 3. **작은 행동 선택** · 상황에 맞는 카드 세 장 중 한 장을 고르거나 다른 카드를 요청합니다. 카드에 표시된 1–2분은 예상 소요 시간입니다.
 4. **선택적 기록** · 원할 때만 시도 결과나 짧은 메모를 남깁니다. 고민 원문은 개인 기록에 저장하지 않습니다.
 
-첫 화면의 GIF는 발표자료 11번 슬라이드에 담긴 배포 시연 일부입니다. [시작 화면부터 행동 선택까지 한눈에 보기](docs/presentation/ongi-journey.png)
+첫 화면의 시연은 고민 입력부터 대화, 행동카드 선택, 시도 기록까지 한 번에 이어서 녹화했습니다. 로컬 시연 모드(`npm run dev`)의 예시 응답을 사용했기 때문에 배포 서비스의 답변 문장과는 다를 수 있습니다. [시작 화면부터 행동 선택까지 한눈에 보기](docs/presentation/ongi-journey.png)
 
 ## 브라우저에서 확인한 동작
 
